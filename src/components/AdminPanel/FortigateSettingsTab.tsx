@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../../services/api';
-import { Flame, Key, Layers, Clock, CheckCircle2, AlertTriangle, RefreshCw, Save } from 'lucide-react';
+import { Flame, Key, Layers, Clock, CheckCircle2, AlertTriangle, RefreshCw, Save, ShieldCheck } from 'lucide-react';
 
 const DEFAULT_TEMP_GROUPS = [
   'Malicious IP.s KZ-CERT Pulse_1',
@@ -22,6 +22,7 @@ export const FortigateSettingsTab: React.FC<{workspaceId?: string; }> = ({worksp
     tempGroups: DEFAULT_TEMP_GROUPS,
     permGroup: 'Pulse_Perm',
     maxPerGroup: 600,
+    whitelistIps: [] as string[],
     groupCapacities: {} as Record<string, number>
   });
 
@@ -36,6 +37,7 @@ export const FortigateSettingsTab: React.FC<{workspaceId?: string; }> = ({worksp
       setSettings(prev => ({
         ...prev,
         ...res,
+        whitelistIps: Array.isArray(res?.whitelistIps) ? res.whitelistIps : [],
         tempGroups: (Array.isArray(res?.tempGroups) && res.tempGroups.length > 0) ? res.tempGroups : DEFAULT_TEMP_GROUPS
       }));
     } catch (err) {
@@ -407,6 +409,40 @@ export const FortigateSettingsTab: React.FC<{workspaceId?: string; }> = ({worksp
                 </div>
               );
             })}
+          </div>
+        </div>
+
+        {/* Anti-Self-Ban & Whitelist Protection Card */}
+        <div
+          style={{
+            background: 'hsl(var(--bg-secondary))',
+            border: '1px solid rgba(16, 185, 129, 0.35)',
+            borderRadius: '16px',
+            padding: '24px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px', paddingBottom: '12px', borderBottom: '1px solid var(--border-color)' }}>
+            <ShieldCheck size={19} style={{ color: '#10b981' }} />
+            <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'hsl(var(--text-primary))' }}>
+              Защита от самоблокировки инфраструктуры (Anti-Self-Ban Guard)
+            </h3>
+          </div>
+
+          <div style={{ padding: '12px 14px', borderRadius: '10px', background: 'rgba(16, 185, 129, 0.08)', borderLeft: '3px solid #10b981', fontSize: '0.84rem', color: 'hsl(var(--text-secondary))', marginBottom: '16px', lineHeight: 1.5 }}>
+            <strong>Встроенная аппаратная защита активна:</strong> все внутренние корпоративные подсети RFC 1918 (<code>10.0.0.0/8</code>, <code>172.16.0.0/12</code> включая <code>172.31.x.x</code>, <code>192.168.0.0/16</code>, <code>127.0.0.0/8</code>), а также системные письма от самого Pulse и VMware Aria Operations автоматически исключаются из авто-блокировки SOAR.
+          </div>
+
+          <div className="form-group">
+            <label>Дополнительный Белый список внешних белых IP / подсетей организации (через запятую)</label>
+            <input
+              type="text"
+              className="input-field"
+              value={(settings.whitelistIps || []).join(', ')}
+              onChange={(e) => setSettings({ ...settings, whitelistIps: e.target.value.split(',').map((s: string) => s.trim()).filter(Boolean) })}
+              placeholder="Например: 89.218.x.x, 212.154.x.0/24 (внешние WAN-адреса компании)"
+              style={{ fontFamily: 'monospace', fontSize: '0.86rem' }}
+            />
+            <span className="help-text">Укажите внешние публичные IP-адреса или подсети вашей компании (CIDR), чтобы даже при упоминании их в пересланных письмах система никогда не отправила их в бан.</span>
           </div>
         </div>
 

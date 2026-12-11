@@ -3,7 +3,7 @@ import { simpleParser } from 'mailparser';
 import sanitizeHtml from 'sanitize-html';
 import { parseHrOrderPDF } from './hrOrderParser.js';
 import { saveCollection } from '../db.js';
-import { banIpAddress, allocateFortigateGroup } from './fortigateService.js';
+import { banIpAddress, allocateFortigateGroup, isProtectedIp } from './fortigateService.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -78,6 +78,27 @@ const processEmail = async (message, uid) => {
     
     const senderEmail = findSender(parsedMail);
     if (!senderEmail) {
+      return;
+    }
+
+    const rawSubject = String(parsedMail.subject || '').trim();
+    const imapOwnUser = String(currentDbData.imapSettings?.user || '').trim().toLowerCase();
+    const smtpOwnFrom = String(currentDbData.mailSettings?.from || '').trim().toLowerCase();
+    const isSelfNotification =
+      (imapOwnUser && senderEmail === imapOwnUser) ||
+      (smtpOwnFrom && senderEmail === smtpOwnFrom) ||
+      senderEmail.startsWith('aria-ops@') ||
+      /^\[Pulse\]/i.test(rawSubject) ||
+      /VMware Aria Operations|Уведомление Pulse/i.test(rawSubject);
+
+    if (isSelfNotification) {
+      console.log(`🛡️ [IMAP Guard] Пропуск системного авто-уведомления ("${rawSubject}") от ${senderEmail} (защита от петли и самоблокировки).`);
+      if (messageId) {
+        if (!currentDbData.processedEmails) currentDbData.processedEmails = [];
+        currentDbData.processedEmails.push(messageId);
+        if (currentDbData.processedEmails.length > 1000) currentDbData.processedEmails.shift();
+        await saveCollection('processedEmails', currentDbData.processedEmails);
+      }
       return;
     }
     
@@ -173,8 +194,22 @@ const processEmail = async (message, uid) => {
     const cleanHtmlText = sanitizeHtml(rawHtml, { allowedTags: [], allowedAttributes: {} });
     const bodyText = String(parsedMail.text || '').replace(/\[\.\]/g, '.').replace(/hxxp/gi, 'http') + ' ' + cleanHtmlText;
 
-    const foundIps = bodyText.match(IP_REGEX) || [];
-    const foundDomains = bodyText.match(DNS_DOMAIN_REGEX) || [];
+    const rawFoundIps = bodyText.match(IP_REGEX) || [];
+    const fgCfgForFilter = currentDbData.fortigateSettings?.['WS-1'] || currentDbData.fortigateSettings || {};
+    const skippedInternalIps = [];
+    const foundIps = [...new Set(rawFoundIps)].filter(ip => {
+      const check = isProtectedIp(ip, fgCfgForFilter.whitelistIps);
+      if (check.protected) {
+        skippedInternalIps.push(ip);
+        return false;
+      }
+      return true;
+    });
+    if (skippedInternalIps.length > 0) {
+      console.warn(`🛡️ [SOAR Guard] Исключены внутренние/защищенные IP из письма (${skippedInternalIps.join(', ')}) — защита от самоблокировки!`);
+    }
+
+    const foundDomains = (bodyText.match(DNS_DOMAIN_REGEX) || []).filter(d => !/enpf\.kz$/i.test(d));
     const foundDnsQueries = bodyText.match(DNS_QUERY_REGEX) || [];
     const foundEmails = bodyText.match(EMAIL_REGEX) || [];
     

@@ -1,6 +1,6 @@
 import { saveCollection } from '../db.js';
 import express from 'express';
-import { banIpAddress, unbanIpAddress, allocateFortigateGroup } from '../services/fortigateService.js';
+import { banIpAddress, unbanIpAddress, allocateFortigateGroup, isProtectedIp } from '../services/fortigateService.js';
 
 const DEFAULT_TEMP_GROUPS = [
   'Malicious IP.s KZ-CERT Pulse_1',
@@ -31,6 +31,10 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
       ? rawSettings.tempGroups
       : DEFAULT_TEMP_GROUPS;
 
+    const whitelistIps = Array.isArray(rawSettings.whitelistIps)
+      ? rawSettings.whitelistIps
+      : (rawSettings.whitelistIps ? String(rawSettings.whitelistIps).split(',').map(s => s.trim()).filter(Boolean) : []);
+
     res.json({
       enabled: !!rawSettings.enabled,
       autoBanEnabled: !!rawSettings.autoBanEnabled,
@@ -41,6 +45,7 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
       tempGroups,
       permGroup: rawSettings.permGroup || 'Pulse_Perm',
       maxPerGroup: rawSettings.maxPerGroup || 600,
+      whitelistIps,
       groupCapacities: computeGroupCapacities(req.dbData.bannedIps || []),
       apiToken: rawSettings.apiToken ? '********' : ''
     });
@@ -60,6 +65,12 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
       (!updates.apiToken && current.apiToken);
     const apiToken = isMaskedOrEmpty ? current.apiToken : updates.apiToken;
 
+    const whitelistIps = Array.isArray(updates.whitelistIps)
+      ? updates.whitelistIps
+      : (updates.whitelistIps !== undefined
+          ? String(updates.whitelistIps).split(',').map(s => s.trim()).filter(Boolean)
+          : (current.whitelistIps || []));
+
     const merged = {
       ...current,
       ...updates,
@@ -68,6 +79,7 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
         : (current.tempGroups || DEFAULT_TEMP_GROUPS),
       permGroup: updates.permGroup || current.permGroup || 'Pulse_Perm',
       maxPerGroup: Number(updates.maxPerGroup) || current.maxPerGroup || 600,
+      whitelistIps,
       apiToken
     };
 
@@ -100,9 +112,9 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
       return res.status(400).json({ success: false, error: 'Интеграция не настроена или нет URL/токена.' });
     }
     try {
-      const testIp = '1.1.1.1';
+      const testIp = '203.0.113.1'; // RFC 5737 TEST-NET-3 documentation IP
       const testGroup = (Array.isArray(current.tempGroups) && current.tempGroups[0]) || current.permGroup || DEFAULT_TEMP_GROUPS[0];
-      const success = await banIpAddress(current, testIp, testGroup);
+      const success = await banIpAddress(current, testIp, testGroup, { isConnectionTest: true });
       if (success) {
         if (current.unbanUrl) {
           await unbanIpAddress(current, testIp, testGroup);
@@ -126,6 +138,15 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
     const settings = workspaceId && req.dbData.fortigateSettings
       ? (req.dbData.fortigateSettings[workspaceId] || req.dbData.fortigateSettings || {})
       : (req.dbData.fortigateSettings?.['WS-1'] || req.dbData.fortigateSettings || {});
+
+    const protectionCheck = isProtectedIp(ip, settings.whitelistIps);
+    if (protectionCheck.protected) {
+      return res.status(400).json({
+        success: false,
+        error: `🛡️ Защита от самоблокировки: запрещено блокировать IP ${ip} — ${protectionCheck.reason}`
+      });
+    }
+
     try {
       let success = true;
       const assignedGroup = allocateFortigateGroup(req.dbData.bannedIps || [], isPermanent, settings);
@@ -159,25 +180,30 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
   });
 
   router.post('/unban', requireAdmin, async (req, res) => {
-    const { ip, workspaceId } = req.body;
+    const { ip, workspaceId, forceLocal } = req.body;
     if (!ip) return res.status(400).json({ success: false, error: 'IP адрес не указан' });
     const settings = workspaceId && req.dbData.fortigateSettings
       ? (req.dbData.fortigateSettings[workspaceId] || req.dbData.fortigateSettings || {})
       : (req.dbData.fortigateSettings?.['WS-1'] || req.dbData.fortigateSettings || {});
     try {
-      let success = true;
+      let fgUnbanned = true;
       const banRecord = (req.dbData.bannedIps || []).find(b => b.ip === ip);
       const groupToUnban = banRecord?.fortigateGroup || DEFAULT_TEMP_GROUPS[0];
       if (settings.enabled && settings.unbanUrl) {
-        success = await unbanIpAddress(settings, ip, groupToUnban);
+        fgUnbanned = await unbanIpAddress(settings, ip, groupToUnban);
       }
 
-      if (success) {
+      if (fgUnbanned || forceLocal || isProtectedIp(ip, settings.whitelistIps).protected) {
         if (req.dbData.bannedIps) {
           req.dbData.bannedIps = req.dbData.bannedIps.filter(b => b.ip !== ip);
           await saveCollection('bannedIps', req.dbData.bannedIps);
         }
-        res.json({ success: true, message: `IP ${ip} успешно разблокирован` });
+        res.json({
+          success: true,
+          message: fgUnbanned
+            ? `IP ${ip} успешно разблокирован`
+            : `IP ${ip} удален из таблицы Pulse (проверьте удаление объекта в консоли FortiGate)`
+        });
       } else {
         res.status(500).json({ success: false, error: 'FortiGate вернул ошибку при разблокировке' });
       }

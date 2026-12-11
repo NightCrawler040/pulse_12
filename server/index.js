@@ -16,7 +16,7 @@ import bcrypt from 'bcryptjs';
 import { testLdapConnection, fetchLdapUsers, syncLdapUsersAndTasks, importSelectedLdapUsers, authenticateLdapUser } from './services/ldapService.js';
 import { startImapService } from './services/imapService.js';
 import { startAutoBackup } from './backup.js';
-import { banIpAddress, unbanIpAddress, startFortigateCron } from './services/fortigateService.js';
+import { banIpAddress, unbanIpAddress, startFortigateCron, isProtectedIp } from './services/fortigateService.js';
 import createTasksRouter from './routes/tasks.js';
 import createUsersRouter from './routes/users.js';
 import createSprintsRouter from './routes/sprints.js';
@@ -994,6 +994,20 @@ const startServer = async () => {
     saveCollection('fortigateSettings', dbData.fortigateSettings).catch(() => {});
   }
 
+  if (Array.isArray(dbData.bannedIps) && dbData.bannedIps.length > 0) {
+    const fgCfgClean = dbData.fortigateSettings?.['WS-1'] || dbData.fortigateSettings || {};
+    const accidentalInternal = dbData.bannedIps.filter(item => isProtectedIp(item.ip, fgCfgClean.whitelistIps).protected);
+    if (accidentalInternal.length > 0) {
+      for (const rec of accidentalInternal) {
+        console.warn(`🚨 [SOAR Auto-Heal] Обнаружен внутренний/защищенный IP в списке блокировок: ${rec.ip}. Выполняется авто-разбан и очистка!`);
+        if (fgCfgClean.enabled && fgCfgClean.unbanUrl) {
+          await unbanIpAddress(fgCfgClean, rec.ip, rec.fortigateGroup || 'Malicious IP.s KZ-CERT Pulse_1');
+        }
+      }
+      dbData.bannedIps = dbData.bannedIps.filter(item => !isProtectedIp(item.ip, fgCfgClean.whitelistIps).protected);
+      await saveCollection('bannedIps', dbData.bannedIps);
+    }
+  }
   if (Array.isArray(dbData.bannedIps) && dbData.bannedIps.length > 0) {
     const fgCfg = dbData.fortigateSettings?.['WS-1'] || dbData.fortigateSettings || {};
     const defaultTempGroup = (Array.isArray(fgCfg.tempGroups) && fgCfg.tempGroups[0]) ? fgCfg.tempGroups[0] : 'Malicious IP.s KZ-CERT Pulse_1';
