@@ -5,7 +5,8 @@ import {
   unbanIpAddress,
   allocateFortigateGroup,
   isProtectedIp,
-  normalizeWhitelistEntries
+  normalizeWhitelistEntries,
+  getFortigateQueueStatus
 } from '../services/fortigateService.js';
 
 const DEFAULT_TEMP_GROUPS = [
@@ -268,7 +269,51 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
   });
 
   router.get('/banned-ips', requireAuth, async (req, res) => {
-    res.json({ success: true, bannedIps: req.dbData.bannedIps || [] });
+    res.json({
+      success: true,
+      bannedIps: req.dbData.bannedIps || [],
+      queueStatus: getFortigateQueueStatus()
+    });
+  });
+
+  router.post('/resync', requireAuth, async (req, res) => {
+    if (req.currentUser?.roleType !== 'admin' && req.currentUser?.roleType !== 'manager') {
+      return res.status(403).json({ success: false, error: 'Синхронизировать IP могут только администраторы и руководители' });
+    }
+    const { workspaceId } = req.body || {};
+    const settings = getWorkspaceFgSettings(req.dbData, workspaceId);
+    if (!settings.enabled || !settings.banUrl || !settings.apiToken) {
+      return res.status(400).json({ success: false, error: 'Интеграция с FortiGate выключена или не задан Webhook URL / Token' });
+    }
+    const currentQueue = getFortigateQueueStatus();
+    if (currentQueue.active) {
+      return res.status(400).json({ success: false, error: `Очередь отправки в FortiGate уже работает (осталось ${currentQueue.pending} IP). Дождитесь завершения.` });
+    }
+
+    const whitelist = normalizeWhitelistEntries(settings);
+    const validRecords = (req.dbData.bannedIps || []).filter(b => b && b.ip && !isProtectedIp(b.ip, whitelist).protected);
+    if (validRecords.length === 0) {
+      return res.json({ success: true, queuedCount: 0, message: 'Список внешних IP для синхронизации пуст.' });
+    }
+
+    // Запускаем фоновую последовательную отправку через очередь (1.6 сек между IP)
+    (async () => {
+      console.log(`🔄 [FortiGate Resync] Старт досылки ${validRecords.length} IP-адресов в FortiGate через последовательную очередь...`);
+      let delivered = 0;
+      for (const rec of validRecords) {
+        const grp = rec.fortigateGroup || allocateFortigateGroup(req.dbData.bannedIps || [], rec.isPermanent, settings);
+        const ok = await banIpAddress({ ...settings, whitelistIps: whitelist }, rec.ip, grp);
+        if (ok) delivered++;
+      }
+      console.log(`✅ [FortiGate Resync] Синхронизация завершена: успешно доставлено ${delivered} из ${validRecords.length} IP.`);
+    })();
+
+    res.json({
+      success: true,
+      queuedCount: validRecords.length,
+      estimatedSeconds: Math.ceil(validRecords.length * 1.6),
+      message: `Запущена последовательная досылка ${validRecords.length} IP в FortiGate (интервал 1.6 сек, ~${Math.ceil(validRecords.length * 1.6)} сек).`
+    });
   });
 
   router.post('/ban', requireAuth, async (req, res) => {

@@ -189,39 +189,100 @@ export const isProtectedIp = (ip, customWhitelist = []) => {
   return { protected: false, reason: null };
 };
 
+// --- ГЛОБАЛЬНАЯ ПОСЛЕДОВАТЕЛЬНАЯ ОЧЕРЕДЬ FORTIGATE (Защита от гонки CMDB / autod в FortiOS) ---
+// FortiGate HTTP Webhook возвращает 200 OK за ~15 мс, но фоновый CLI-скрипт (config vdom -> edit wans -> append member)
+// удерживает блокировку CMDB около 400-800 мс. При отправке пачки IP без паузы параллельные CLI-сессии перезаписывают друг друга.
+const WEBHOOK_PACING_MS = 1600;
+let fortigateQueueChain = Promise.resolve();
+let lastWebhookAt = 0;
+let queueStats = {
+  pending: 0,
+  totalInBatch: 0,
+  processedInBatch: 0,
+  currentIp: null
+};
+
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+export const getFortigateQueueStatus = () => ({
+  active: queueStats.pending > 0,
+  pending: queueStats.pending,
+  totalInBatch: queueStats.totalInBatch,
+  processedInBatch: queueStats.processedInBatch,
+  currentIp: queueStats.currentIp
+});
+
+const enqueueFortigateCall = (ip, taskFn) => {
+  if (queueStats.pending === 0) {
+    queueStats.totalInBatch = 0;
+    queueStats.processedInBatch = 0;
+  }
+  queueStats.pending++;
+  queueStats.totalInBatch++;
+
+  const next = fortigateQueueChain.then(async () => {
+    queueStats.currentIp = ip;
+    const elapsed = Date.now() - lastWebhookAt;
+    if (lastWebhookAt > 0 && elapsed < WEBHOOK_PACING_MS) {
+      await sleep(WEBHOOK_PACING_MS - elapsed);
+    }
+    try {
+      return await taskFn();
+    } finally {
+      lastWebhookAt = Date.now();
+      queueStats.pending = Math.max(0, queueStats.pending - 1);
+      queueStats.processedInBatch++;
+      if (queueStats.pending === 0) {
+        queueStats.currentIp = null;
+      }
+    }
+  });
+
+  // Не даем ошибке одного запроса сломать цепочку очереди
+  fortigateQueueChain = next.catch(() => {});
+  return next;
+};
+
 /**
- * Отправка вебхука на FortiGate
+ * Отправка вебхука на FortiGate через последовательную очередь с интервалом 1.6 сек
  */
 const triggerFortigateWebhook = async (url, token, ip, addressGroup) => {
   if (!url || !token) {
     throw new Error('FortiGate URL или Token не настроены');
   }
 
-  try {
+  return enqueueFortigateCall(ip, async () => {
     const payload = {
       srcip: ip,
       fortigate_addresses: ip,
       address_group: addressGroup || 'Malicious IP.s KZ-CERT Pulse_1'
     };
 
-    const response = await axios.post(url, payload, {
-      timeout: 10000,
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      httpsAgent
-    });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const response = await axios.post(url, payload, {
+          timeout: 12000,
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          httpsAgent
+        });
 
-    console.log(`✅ [FortiGate] Успешный запрос к вебхуку для IP ${ip} (группа: ${payload.address_group}). Статус: ${response.status}`);
-    return true;
-  } catch (error) {
-    console.error(`❌ [FortiGate] Ошибка запроса для IP ${ip}:`, error.message);
-    if (error.response) {
-      console.error('Ответ FortiGate:', error.response.data);
+        console.log(`✅ [FortiGate Queue] Успешно отправлен IP ${ip} -> "${payload.address_group}" (HTTP ${response.status}, осталось в очереди: ${Math.max(0, queueStats.pending - 1)})`);
+        return true;
+      } catch (error) {
+        console.error(`❌ [FortiGate Queue] Ошибка запроса (попытка ${attempt}/2) для IP ${ip}:`, error.message);
+        if (error.response) {
+          console.error('Ответ FortiGate:', error.response.data);
+        }
+        if (attempt < 2) {
+          await sleep(2000);
+        }
+      }
     }
     return false;
-  }
+  });
 };
 
 /**

@@ -394,11 +394,15 @@ ${indicatorItemsXml}
             if (!currentDbData.bannedIps) currentDbData.bannedIps = [];
             currentDbData.bannedIps = currentDbData.bannedIps.filter(b => b.ip !== ip);
             currentDbData.bannedIps.push({ ip, bannedAt: Date.now(), expiresAt, isPermanent, fortigateGroup: assignedGroup });
+            if (bannedCount % 3 === 0) {
+              await saveCollection('bannedIps', currentDbData.bannedIps);
+            }
           }
         }
         
         if (bannedCount > 0) {
           await saveCollection('bannedIps', currentDbData.bannedIps);
+          console.log(`✅ [SOAR Auto-Ban] Пакетная блокировка успешно завершена: доставлено в FortiGate ${bannedCount} из ${uniqueIps.length} IP-адресов.`);
         
           const newBannedLength = currentDbData.bannedIps.length;
           const threshold = 500;

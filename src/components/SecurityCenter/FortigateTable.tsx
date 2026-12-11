@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { apiService } from '../../services/api';
-import { Plus, Trash2, ShieldCheck, ShieldAlert, Search, Lock } from 'lucide-react';
+import { Plus, Trash2, ShieldCheck, ShieldAlert, Search, Lock, RefreshCw } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -24,6 +24,14 @@ export const FortigateTable: React.FC = () => {
   const [builtInExclusions, setBuiltInExclusions] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [queueStatus, setQueueStatus] = useState<{ active: boolean; pending: number; totalInBatch: number; processedInBatch: number; currentIp: string | null }>({
+    active: false,
+    pending: 0,
+    totalInBatch: 0,
+    processedInBatch: 0,
+    currentIp: null
+  });
+  const [isResyncing, setIsResyncing] = useState(false);
 
   // Add Ban Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -54,6 +62,7 @@ export const FortigateTable: React.FC = () => {
       ]);
       if (bansRes?.success) {
         setBannedIps(bansRes.bannedIps || []);
+        if (bansRes.queueStatus) setQueueStatus(bansRes.queueStatus);
       }
       if (wlRes?.success) {
         setWhitelistEntries(wlRes.whitelistEntries || []);
@@ -69,6 +78,39 @@ export const FortigateTable: React.FC = () => {
   useEffect(() => {
     fetchAll();
   }, [activeWorkspaceId]);
+
+  useEffect(() => {
+    if (!queueStatus.active) return;
+    const timer = setInterval(async () => {
+      try {
+        const res: any = await apiService.get('/api/fortigate/banned-ips');
+        if (res?.success) {
+          setBannedIps(res.bannedIps || []);
+          if (res.queueStatus) setQueueStatus(res.queueStatus);
+        }
+      } catch {}
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [queueStatus.active]);
+
+  const handleResyncAll = async () => {
+    if (!window.confirm(`Дослать и синхронизировать все ${bannedIps.length} IP-адресов с FortiGate через защищенную последовательную очередь (по 1 IP каждые 1.6 сек, без потерь)?`)) return;
+    setIsResyncing(true);
+    try {
+      const res: any = await apiService.post('/api/fortigate/resync', { workspaceId: activeWorkspaceId });
+      if (res.success) {
+        showNotice(res.message || 'Синхронизация с FortiGate запущена!', 'success');
+        const pollRes: any = await apiService.get('/api/fortigate/banned-ips');
+        if (pollRes?.queueStatus) setQueueStatus(pollRes.queueStatus);
+      } else {
+        showNotice(res.error || 'Ошибка запуска синхронизации', 'error');
+      }
+    } catch (err: any) {
+      showNotice(err.message || 'Ошибка запуска синхронизации', 'error');
+    } finally {
+      setIsResyncing(false);
+    }
+  };
 
   const showNotice = (text: string, type: 'success' | 'error' = 'success') => {
     setMessage({ text, type });
@@ -313,20 +355,67 @@ export const FortigateTable: React.FC = () => {
               </button>
 
               {subTab === 'banned' && (
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => setIsAddModalOpen(true)}
-                  style={{ padding: '8px 14px', fontSize: '0.84rem' }}
-                >
-                  <Plus size={16} />
-                  <span>Заблокировать IP</span>
-                </button>
+                <>
+                  {bannedIps.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={handleResyncAll}
+                      disabled={isResyncing || queueStatus.active}
+                      title="Последовательно дослать все IP из списка в FortiGate (с паузой 1.6 сек между адресами, чтобы FortiOS успел записать каждый объект)"
+                      style={{ padding: '8px 14px', fontSize: '0.84rem', fontWeight: 700 }}
+                    >
+                      <RefreshCw size={15} className={queueStatus.active ? 'animate-spin' : ''} />
+                      <span>{queueStatus.active ? `Синхронизация (${queueStatus.processedInBatch}/${queueStatus.totalInBatch})` : 'Дослать все в FortiGate'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => setIsAddModalOpen(true)}
+                    style={{ padding: '8px 14px', fontSize: '0.84rem' }}
+                  >
+                    <Plus size={16} />
+                    <span>Заблокировать IP</span>
+                  </button>
+                </>
               )}
             </>
           )}
         </div>
       </div>
+
+      {queueStatus.active && (
+        <div
+          style={{
+            padding: '14px 18px',
+            borderRadius: '12px',
+            background: 'rgba(56, 189, 248, 0.12)',
+            border: '1px solid rgba(56, 189, 248, 0.4)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.88rem', fontWeight: 700, color: '#38bdf8' }}>
+            <span>
+              ⏳ Идёт последовательная запись в FortiGate (защита от перегрузки CMDB): доставлено {queueStatus.processedInBatch} из {queueStatus.totalInBatch} IP
+              {queueStatus.currentIp ? ` • Текущий: ${queueStatus.currentIp}` : ''}
+            </span>
+            <span>Осталось: {queueStatus.pending} IP</span>
+          </div>
+          <div style={{ width: '100%', height: '8px', borderRadius: '999px', background: 'rgba(0,0,0,0.3)', overflow: 'hidden' }}>
+            <div
+              style={{
+                height: '100%',
+                width: `${queueStatus.totalInBatch > 0 ? Math.min(100, Math.round((queueStatus.processedInBatch / queueStatus.totalInBatch) * 100)) : 0}%`,
+                background: 'linear-gradient(90deg, #38bdf8, #10b981)',
+                transition: 'width 0.4s ease'
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {message && (
         <div
