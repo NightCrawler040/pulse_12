@@ -1,19 +1,34 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { apiService } from '../../services/api';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, ShieldCheck, ShieldAlert, Search, Lock } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext';
+import { useAuth } from '../../context/AuthContext';
+
+interface WhitelistEntry {
+  id: string;
+  value: string;
+  type: 'ip' | 'cidr' | 'domain' | 'email' | string;
+  comment: string;
+  addedBy?: string;
+  createdAt?: string;
+}
 
 export const FortigateTable: React.FC = () => {
   const { activeWorkspaceId } = useTaskContext();
+  const { isManagerOrAdmin } = useAuth();
+
+  const [subTab, setSubTab] = useState<'banned' | 'whitelist'>('banned');
   const [loading, setLoading] = useState(true);
   const [bannedIps, setBannedIps] = useState<any[]>([]);
+  const [whitelistEntries, setWhitelistEntries] = useState<WhitelistEntry[]>([]);
+  const [builtInExclusions, setBuiltInExclusions] = useState<any[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
+  // Add Ban Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
   const [newIndicatorIp, setNewIndicatorIp] = useState('');
-  const [newIndicatorValidFrom, setNewIndicatorValidFrom] = useState(() => new Date().toISOString().split('T')[0]);
+  const [newIndicatorPermanent, setNewIndicatorPermanent] = useState(false);
   const [newIndicatorValidTo, setNewIndicatorValidTo] = useState(() => {
     const date = new Date();
     date.setDate(date.getDate() + 90);
@@ -21,11 +36,28 @@ export const FortigateTable: React.FC = () => {
   });
   const [isAdding, setIsAdding] = useState(false);
 
-  const fetchBannedIps = async () => {
+  // Add Whitelist Exclusion Modal
+  const [isWhitelistModalOpen, setIsWhitelistModalOpen] = useState(false);
+  const [newWhitelistValue, setNewWhitelistValue] = useState('');
+  const [newWhitelistComment, setNewWhitelistComment] = useState('');
+  const [isAddingWhitelist, setIsAddingWhitelist] = useState(false);
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 15;
+
+  const fetchAll = async () => {
     try {
-      const res: any = await apiService.get('/api/fortigate/banned-ips');
-      if (res.success) {
-        setBannedIps(res.bannedIps);
+      setLoading(true);
+      const [bansRes, wlRes]: any = await Promise.all([
+        apiService.get('/api/fortigate/banned-ips'),
+        apiService.get(activeWorkspaceId ? `/api/fortigate/whitelist?workspaceId=${activeWorkspaceId}` : '/api/fortigate/whitelist')
+      ]);
+      if (bansRes?.success) {
+        setBannedIps(bansRes.bannedIps || []);
+      }
+      if (wlRes?.success) {
+        setWhitelistEntries(wlRes.whitelistEntries || []);
+        setBuiltInExclusions(wlRes.builtInExclusions || []);
       }
     } catch (err) {
       console.error(err);
@@ -35,21 +67,50 @@ export const FortigateTable: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchBannedIps();
-  }, []);
+    fetchAll();
+  }, [activeWorkspaceId]);
+
+  const showNotice = (text: string, type: 'success' | 'error' = 'success') => {
+    setMessage({ text, type });
+    setTimeout(() => setMessage(null), 5500);
+  };
 
   const handleUnban = async (ip: string) => {
-    if (!window.confirm("Удалить блокировку для IP " + ip + "?")) return;
+    if (!window.confirm(`Разблокировать IP ${ip} и удалить из списка FortiGate?`)) return;
     try {
       const res: any = await apiService.post('/api/fortigate/unban', { ip, workspaceId: activeWorkspaceId });
       if (res.success) {
         setBannedIps(prev => prev.filter(b => b.ip !== ip));
-        setMessage({ text: "IP " + ip + " успешно разблокирован", type: 'success' });
+        showNotice(res.message || `IP ${ip} успешно разблокирован`, 'success');
       } else {
-        setMessage({ text: res.error || "Ошибка", type: 'error' });
+        showNotice(res.error || 'Ошибка разблокировки', 'error');
       }
     } catch (err: any) {
-      setMessage({ text: err.message || "Ошибка", type: 'error' });
+      showNotice(err.message || 'Ошибка разблокировки', 'error');
+    }
+  };
+
+  const handleMoveToWhitelist = async (ip: string) => {
+    const comment = window.prompt(
+      `Добавить IP ${ip} в Белый список исключений (он будет немедленно разблокирован и больше никогда не попадёт в авто-бан).\n\nКомментарий (необязательно):`,
+      'Корпоративный / Доверенный узел'
+    );
+    if (comment === null) return;
+    try {
+      const res: any = await apiService.post('/api/fortigate/whitelist', {
+        value: ip,
+        comment,
+        workspaceId: activeWorkspaceId
+      });
+      if (res.success) {
+        setWhitelistEntries(res.whitelistEntries || []);
+        setBannedIps(prev => prev.filter(b => b.ip !== ip));
+        showNotice(`🛡️ IP ${ip} разблокирован и добавлен в Белый список исключений!`, 'success');
+      } else {
+        showNotice(res.error || 'Не удалось добавить в исключения', 'error');
+      }
+    } catch (err: any) {
+      showNotice(err.message || 'Ошибка добавления в исключения', 'error');
     }
   };
 
@@ -58,9 +119,9 @@ export const FortigateTable: React.FC = () => {
     setIsAdding(true);
     try {
       const payload = {
-        ip: newIndicatorIp,
-        isPermanent: false,
-        expiresAt: new Date(newIndicatorValidTo).getTime()
+        ip: newIndicatorIp.trim(),
+        isPermanent: newIndicatorPermanent,
+        expiresAt: newIndicatorPermanent ? undefined : new Date(newIndicatorValidTo).getTime()
       };
       const res: any = await apiService.post('/api/fortigate/ban', { ...payload, workspaceId: activeWorkspaceId });
       if (res.success) {
@@ -70,163 +131,552 @@ export const FortigateTable: React.FC = () => {
         });
         setIsAddModalOpen(false);
         setNewIndicatorIp('');
-        setMessage({ text: "IP " + newIndicatorIp + " заблокирован", type: 'success' });
+        showNotice(res.message || `IP ${payload.ip} заблокирован`, 'success');
       } else {
-        setMessage({ text: res.error || "Ошибка", type: 'error' });
+        showNotice(res.error || 'Ошибка блокировки', 'error');
       }
     } catch (err: any) {
-      setMessage({ text: err.message || "Ошибка", type: 'error' });
+      showNotice(err.message || 'Ошибка блокировки', 'error');
     } finally {
       setIsAdding(false);
     }
   };
 
-  if (loading) return <div>Загрузка...</div>;
+  const handleAddWhitelistEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newWhitelistValue.trim()) return;
+    setIsAddingWhitelist(true);
+    try {
+      const res: any = await apiService.post('/api/fortigate/whitelist', {
+        value: newWhitelistValue.trim(),
+        comment: newWhitelistComment.trim(),
+        workspaceId: activeWorkspaceId
+      });
+      if (res.success) {
+        setWhitelistEntries(res.whitelistEntries || []);
+        if (Array.isArray(res.autoUnbannedIps) && res.autoUnbannedIps.length > 0) {
+          const unbannedSet = new Set(res.autoUnbannedIps);
+          setBannedIps(prev => prev.filter(b => !unbannedSet.has(b.ip)));
+          showNotice(`🛡️ Исключение "${newWhitelistValue.trim()}" добавлено! Автоматически разблокировано совпавших IP: ${res.autoUnbannedIps.join(', ')}`, 'success');
+        } else {
+          showNotice(`🛡️ Исключение "${newWhitelistValue.trim()}" успешно добавлено в Белый список!`, 'success');
+        }
+        setIsWhitelistModalOpen(false);
+        setNewWhitelistValue('');
+        setNewWhitelistComment('');
+      } else {
+        showNotice(res.error || 'Ошибка при добавлении исключения', 'error');
+      }
+    } catch (err: any) {
+      showNotice(err.message || 'Ошибка при добавлении исключения', 'error');
+    } finally {
+      setIsAddingWhitelist(false);
+    }
+  };
 
-  const totalPages = Math.ceil(bannedIps.length / itemsPerPage);
-  const paginatedIps = bannedIps.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const handleRemoveWhitelistEntry = async (entry: WhitelistEntry) => {
+    if (!window.confirm(`Удалить "${entry.value}" из списка исключений?`)) return;
+    try {
+      const url = `/api/fortigate/whitelist/${encodeURIComponent(entry.id)}${activeWorkspaceId ? `?workspaceId=${activeWorkspaceId}` : ''}`;
+      const res: any = await apiService.delete(url);
+      if (res.success) {
+        setWhitelistEntries(res.whitelistEntries || []);
+        showNotice(`Исключение "${entry.value}" удалено`, 'success');
+      }
+    } catch (err: any) {
+      showNotice(err.message || 'Ошибка удаления исключения', 'error');
+    }
+  };
+
+  const filteredBans = useMemo(() => {
+    if (!searchQuery.trim()) return bannedIps;
+    const q = searchQuery.toLowerCase();
+    return bannedIps.filter(b =>
+      String(b.ip || '').toLowerCase().includes(q) ||
+      String(b.fortigateGroup || '').toLowerCase().includes(q)
+    );
+  }, [bannedIps, searchQuery]);
+
+  const filteredWhitelist = useMemo(() => {
+    if (!searchQuery.trim()) return whitelistEntries;
+    const q = searchQuery.toLowerCase();
+    return whitelistEntries.filter(w =>
+      String(w.value || '').toLowerCase().includes(q) ||
+      String(w.comment || '').toLowerCase().includes(q)
+    );
+  }, [whitelistEntries, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredBans.length / itemsPerPage));
+  const paginatedIps = filteredBans.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+
+  const getTypeBadge = (type: string) => {
+    switch (type) {
+      case 'cidr': return { label: 'Подсеть / Диапазон', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.14)' };
+      case 'domain': return { label: 'Домен', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.14)' };
+      case 'email': return { label: 'Почта (Отправитель)', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.14)' };
+      default: return { label: 'IPv4 Узел', color: '#10b981', bg: 'rgba(16, 185, 129, 0.14)' };
+    }
+  };
+
+  if (loading) {
+    return <div style={{ padding: '40px', textAlign: 'center', color: 'hsl(var(--text-secondary))' }}>Загрузка данных FortiGate SOAR...</div>;
+  }
 
   return (
-    <div className="admin-tab-content fade-in" style={{ padding: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-        <h3 className="admin-card-title" style={{ margin: 0 }}>Индикаторы компрометации (Заблокированные IP)</h3>
-        <button 
-          className="btn-primary" 
-          style={{ padding: '6px 12px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-          onClick={() => setIsAddModalOpen(true)}
-        >
-          <Plus size={16} /> Добавить
-        </button>
+    <div className="fade-in" style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Top Sub-tabs & Action Bar */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '12px',
+          background: 'hsl(var(--bg-secondary))',
+          border: '1px solid var(--border-color)',
+          borderRadius: '14px',
+          padding: '14px 18px'
+        }}
+      >
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setSubTab('banned')}
+            style={{
+              padding: '8px 16px',
+              borderRadius: '10px',
+              fontWeight: 700,
+              fontSize: '0.86rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              background: subTab === 'banned' ? '#ef4444' : 'hsl(var(--bg-tertiary))',
+              color: subTab === 'banned' ? '#ffffff' : 'hsl(var(--text-secondary))',
+              border: subTab === 'banned' ? '1px solid #ef4444' : '1px solid var(--border-color)'
+            }}
+          >
+            <ShieldAlert size={16} />
+            <span>Заблокированные IP ({bannedIps.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('whitelist')}
+            style={{
+              padding: '8px 16px',
+              borderRadius: '10px',
+              fontWeight: 700,
+              fontSize: '0.86rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              background: subTab === 'whitelist' ? '#10b981' : 'hsl(var(--bg-tertiary))',
+              color: subTab === 'whitelist' ? '#ffffff' : 'hsl(var(--text-secondary))',
+              border: subTab === 'whitelist' ? '1px solid #10b981' : '1px solid var(--border-color)'
+            }}
+          >
+            <ShieldCheck size={16} />
+            <span>Исключения / Белый список ({whitelistEntries.length} + системные)</span>
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', minWidth: '240px' }}>
+            <Search size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'hsl(var(--text-muted))' }} />
+            <input
+              type="text"
+              className="input-field"
+              value={searchQuery}
+              onChange={e => { setSearchQuery(e.target.value); setCurrentPage(1); }}
+              placeholder={subTab === 'banned' ? 'Поиск по IP или группе...' : 'Поиск по исключениям...'}
+              style={{ paddingLeft: '36px', paddingTop: '7px', paddingBottom: '7px', width: '100%' }}
+            />
+          </div>
+
+          {isManagerOrAdmin && (
+            <>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setIsWhitelistModalOpen(true)}
+                style={{
+                  padding: '8px 14px',
+                  fontSize: '0.84rem',
+                  fontWeight: 700,
+                  borderColor: 'rgba(16, 185, 129, 0.45)',
+                  color: '#10b981',
+                  background: 'rgba(16, 185, 129, 0.1)'
+                }}
+              >
+                <ShieldCheck size={16} />
+                <span>+ Добавить исключение</span>
+              </button>
+
+              {subTab === 'banned' && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => setIsAddModalOpen(true)}
+                  style={{ padding: '8px 14px', fontSize: '0.84rem' }}
+                >
+                  <Plus size={16} />
+                  <span>Заблокировать IP</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {message && (
-        <div style={{ padding: '12px 16px', marginBottom: '20px', borderRadius: '8px', background: message.type === 'success' ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)', color: message.type === 'success' ? '#22c55e' : '#ef4444' }}>
+        <div
+          style={{
+            padding: '12px 16px',
+            borderRadius: '10px',
+            background: message.type === 'success' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
+            border: `1px solid ${message.type === 'success' ? '#10b981' : '#ef4444'}`,
+            color: message.type === 'success' ? '#10b981' : '#f87171',
+            fontWeight: 600,
+            fontSize: '0.88rem'
+          }}
+        >
           {message.text}
         </div>
       )}
 
-      {bannedIps.length === 0 ? (
-        <p style={{ color: 'var(--text-secondary)' }}>Нет заблокированных IP.</p>
-      ) : (
-        <div className="table-responsive">
-          <table className="admin-table" style={{ minWidth: '900px', fontSize: '0.85rem' }}>
-            <thead>
-              <tr style={{ background: 'hsl(var(--bg-secondary))' }}>
-                <th>#</th>
-                <th>Тип</th>
-                <th>Значение</th>
-                <th>Группа FortiGate</th>
-                <th>Действует с</th>
-                <th>Действует до</th>
-                <th style={{ textAlign: 'right' }}>Действия</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedIps.map((b: any, i: number) => (
-                <tr key={b.ip}>
-                  <td style={{ color: 'var(--text-secondary)' }}>{(currentPage - 1) * itemsPerPage + i + 1}</td>
-                  <td>IP Адрес</td>
-                  <td><span className="badge badge-error">{b.ip}</span></td>
-                  <td>{b.fortigateGroup || b.group || 'По умолчанию'}</td>
-                  <td>{new Date(b.validFrom || b.bannedAt).toLocaleString('ru-RU')}</td>
-                  <td>{b.expiresAt ? new Date(b.expiresAt).toLocaleString('ru-RU') : 'Бессрочно'}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <button 
-                      type="button"
-                      title="Разблокировать"
-                      style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '4px' }}
-                      onClick={() => handleUnban(b.ip)}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {totalPages > 1 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', padding: '0 8px' }}>
-              <span style={{ fontSize: '0.9rem', color: 'hsl(var(--text-secondary))' }}>
-                Показано {(currentPage - 1) * itemsPerPage + 1} - {Math.min(currentPage * itemsPerPage, bannedIps.length)} из {bannedIps.length}
-              </span>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button 
-                  className="btn-secondary" 
-                  disabled={currentPage === 1}
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  style={{ padding: '4px 12px', fontSize: '0.9rem' }}
-                >
-                  Назад
-                </button>
-                <button 
-                  className="btn-secondary" 
-                  disabled={currentPage === totalPages}
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  style={{ padding: '4px 12px', fontSize: '0.9rem' }}
-                >
-                  Вперед
-                </button>
-              </div>
+      {/* SUB-TAB 1: BANNED IPS */}
+      {subTab === 'banned' && (
+        <div style={{ background: 'hsl(var(--bg-secondary))', border: '1px solid var(--border-color)', borderRadius: '14px', overflow: 'hidden' }}>
+          {filteredBans.length === 0 ? (
+            <div style={{ padding: '48px 20px', textAlign: 'center', color: 'hsl(var(--text-secondary))' }}>
+              Список заблокированных внешних IP пуст.
             </div>
+          ) : (
+            <>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="users-admin-table" style={{ minWidth: '880px', fontSize: '0.86rem' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: '60px' }}>#</th>
+                      <th>IP Адрес</th>
+                      <th>Адресная группа FortiGate</th>
+                      <th>Заблокирован с</th>
+                      <th>Действует до</th>
+                      <th style={{ textAlign: 'right' }}>Действия</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedIps.map((b: any, i: number) => (
+                      <tr key={b.ip}>
+                        <td style={{ color: 'hsl(var(--text-muted))' }}>{(currentPage - 1) * itemsPerPage + i + 1}</td>
+                        <td>
+                          <span style={{ fontFamily: 'monospace', fontWeight: 700, padding: '4px 10px', borderRadius: '6px', background: 'rgba(239, 68, 68, 0.14)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                            {b.ip}
+                          </span>
+                        </td>
+                        <td style={{ fontWeight: 600 }}>{b.fortigateGroup || b.group || 'Malicious IP.s KZ-CERT Pulse_1'}</td>
+                        <td>{new Date(b.validFrom || b.bannedAt).toLocaleString('ru-RU')}</td>
+                        <td>
+                          {b.isPermanent ? (
+                            <span style={{ color: '#ef4444', fontWeight: 700 }}>Бессрочно</span>
+                          ) : b.expiresAt ? (
+                            new Date(b.expiresAt).toLocaleString('ru-RU')
+                          ) : (
+                            '90 дней'
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          {isManagerOrAdmin && (
+                            <div style={{ display: 'inline-flex', gap: '8px', justifyContent: 'flex-end' }}>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                onClick={() => handleMoveToWhitelist(b.ip)}
+                                title="Разблокировать этот IP и сразу добавить в Белый список исключений"
+                                style={{ padding: '5px 10px', fontSize: '0.76rem', color: '#10b981', borderColor: 'rgba(16, 185, 129, 0.35)' }}
+                              >
+                                <ShieldCheck size={14} />
+                                <span>В исключения</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                title="Разблокировать и удалить"
+                                onClick={() => handleUnban(b.ip)}
+                                style={{ padding: '5px 10px', fontSize: '0.76rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.35)' }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {totalPages > 1 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 20px', borderTop: '1px solid var(--border-color)' }}>
+                  <span style={{ fontSize: '0.85rem', color: 'hsl(var(--text-secondary))' }}>
+                    Показано {(currentPage - 1) * itemsPerPage + 1} – {Math.min(currentPage * itemsPerPage, filteredBans.length)} из {filteredBans.length}
+                  </span>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      className="btn-secondary"
+                      disabled={currentPage === 1}
+                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                      style={{ padding: '6px 14px', fontSize: '0.84rem' }}
+                    >
+                      Назад
+                    </button>
+                    <button
+                      className="btn-secondary"
+                      disabled={currentPage === totalPages}
+                      onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                      style={{ padding: '6px 14px', fontSize: '0.84rem' }}
+                    >
+                      Вперёд
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
 
-      {isAddModalOpen && (
-        <div className="admin-modal-overlay" onClick={() => !isAdding && setIsAddModalOpen(false)}>
-          <div className="admin-modal-content" onClick={e => e.stopPropagation()} style={{ width: '500px', padding: '24px' }}>
-            <h3 style={{ marginBottom: '20px', color: 'hsl(var(--text-primary))' }}>Блокировка IP</h3>
-            <form onSubmit={handleAddIndicator} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* SUB-TAB 2: WHITELIST / EXCLUSIONS */}
+      {subTab === 'whitelist' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {/* Custom User Exclusions */}
+          <div style={{ background: 'hsl(var(--bg-secondary))', border: '1px solid var(--border-color)', borderRadius: '14px', overflow: 'hidden' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'hsl(var(--text-primary))' }}>
+                  🛡️ Пользовательские исключения (Белый список организации)
+                </h3>
+                <p style={{ margin: '4px 0 0 0', fontSize: '0.82rem', color: 'hsl(var(--text-secondary))' }}>
+                  Сюда можно добавлять внешние белые IP ЕНПФ, подсети партнёров (CIDR / маски), домены или e-mail адреса сервисных рассылок.
+                </p>
+              </div>
+            </div>
+
+            {filteredWhitelist.length === 0 ? (
+              <div style={{ padding: '36px 20px', textAlign: 'center', color: 'hsl(var(--text-secondary))', fontSize: '0.9rem' }}>
+                Пользовательских исключений пока нет. Нажмите <strong>«+ Добавить исключение»</strong>, чтобы защитить внешний IP, подсеть, домен или почту отправителя.
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="users-admin-table" style={{ minWidth: '800px', fontSize: '0.86rem' }}>
+                  <thead>
+                    <tr>
+                      <th>Тип</th>
+                      <th>Значение (IP / CIDR / Домен / Почта)</th>
+                      <th>Комментарий / Описание</th>
+                      <th>Кто добавил</th>
+                      <th>Дата</th>
+                      <th style={{ textAlign: 'right' }}>Действия</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredWhitelist.map(entry => {
+                      const badge = getTypeBadge(entry.type);
+                      return (
+                        <tr key={entry.id}>
+                          <td>
+                            <span style={{ padding: '3px 9px', borderRadius: '999px', fontSize: '0.74rem', fontWeight: 700, color: badge.color, background: badge.bg }}>
+                              {badge.label}
+                            </span>
+                          </td>
+                          <td>
+                            <strong style={{ fontFamily: 'monospace', fontSize: '0.9rem', color: 'hsl(var(--text-primary))' }}>
+                              {entry.value}
+                            </strong>
+                          </td>
+                          <td style={{ color: 'hsl(var(--text-secondary))' }}>{entry.comment || '—'}</td>
+                          <td>{entry.addedBy || 'Администратор'}</td>
+                          <td style={{ fontSize: '0.8rem', color: 'hsl(var(--text-muted))' }}>
+                            {entry.createdAt ? new Date(entry.createdAt).toLocaleDateString('ru-RU') : '—'}
+                          </td>
+                          <td style={{ textAlign: 'right' }}>
+                            {isManagerOrAdmin && (
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                onClick={() => handleRemoveWhitelistEntry(entry)}
+                                title="Удалить из исключений"
+                                style={{ padding: '5px 10px', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.35)' }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Built-in Immutable System Protections */}
+          <div style={{ background: 'hsl(var(--bg-secondary))', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '14px', padding: '18px 20px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+              <Lock size={17} style={{ color: '#10b981' }} />
+              <h4 style={{ margin: 0, fontSize: '0.96rem', color: 'hsl(var(--text-primary))' }}>
+                Встроенные системные исключения (Включены постоянно для защиты инфраструктуры)
+              </h4>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '10px' }}>
+              {builtInExclusions.map((item, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    background: 'hsl(var(--bg-tertiary))',
+                    border: '1px solid var(--border-color)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px'
+                  }}
+                >
+                  <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#10b981', fontSize: '0.86rem' }}>
+                    ✓ {item.value}
+                  </span>
+                  <span style={{ fontSize: '0.78rem', color: 'hsl(var(--text-secondary))' }}>
+                    {item.comment}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD WHITELIST EXCLUSION */}
+      {isWhitelistModalOpen && (
+        <div className="admin-modal-overlay" onClick={() => !isAddingWhitelist && setIsWhitelistModalOpen(false)}>
+          <div className="admin-modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '540px' }}>
+            <h3 className="admin-modal-title">
+              <ShieldCheck size={22} style={{ color: '#10b981' }} />
+              <span>Добавить исключение в Белый список</span>
+            </h3>
+            <form onSubmit={handleAddWhitelistEntry} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div className="form-group">
-                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', color: 'hsl(var(--text-secondary))' }}>IP Адрес</label>
-                <input 
-                  type="text" 
-                  value={newIndicatorIp} 
-                  onChange={e => setNewIndicatorIp(e.target.value)}
-                  placeholder="192.168.1.100"
+                <label>IP-адрес, подсеть CIDR, маска, домен или почта отправителя *</label>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={newWhitelistValue}
+                  onChange={e => setNewWhitelistValue(e.target.value)}
+                  placeholder="Примеры: 89.218.40.15  или  212.154.160.0/24  или  172.31.*.*  или  tenable@enpf.kz"
                   required
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid hsl(var(--border-color))', background: 'hsl(var(--bg-primary))', color: 'hsl(var(--text-primary))' }}
+                  autoFocus
+                  style={{ fontFamily: 'monospace' }}
+                />
+                <span className="help-text">
+                  Поддерживаются одиночные IP, подсети <code>/24</code>, маски со звездочкой <code>89.218.*.*</code>, диапазоны <code>89.218.1.1-50</code>, домены (<code>egov.kz</code>) и адреса почты (письма от них не будут запускать авто-бан). Если этот IP уже был случайно заблокирован — он сразу автоматически разблокируется!
+                </span>
+              </div>
+
+              <div className="form-group">
+                <label>Комментарий / Чей это ресурс</label>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={newWhitelistComment}
+                  onChange={e => setNewWhitelistComment(e.target.value)}
+                  placeholder="Например: Внешний белый IP шлюза ЕНПФ / Сервер гос. органа / Почта сканера"
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: '16px' }}>
-                <div className="form-group" style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', color: 'hsl(var(--text-secondary))' }}>Действует с</label>
-                  <input 
-                    type="date" 
-                    value={newIndicatorValidFrom} 
-                    onChange={e => setNewIndicatorValidFrom(e.target.value)}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid hsl(var(--border-color))', background: 'hsl(var(--bg-primary))', color: 'hsl(var(--text-primary))' }}
-                  />
-                </div>
-                <div className="form-group" style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', color: 'hsl(var(--text-secondary))' }}>Действует до</label>
-                  <input 
-                    type="date" 
-                    value={newIndicatorValidTo} 
-                    onChange={e => setNewIndicatorValidTo(e.target.value)}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid hsl(var(--border-color))', background: 'hsl(var(--bg-primary))', color: 'hsl(var(--text-primary))' }}
-                  />
-                </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setIsWhitelistModalOpen(false)}
+                  disabled={isAddingWhitelist}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={isAddingWhitelist || !newWhitelistValue.trim()}
+                >
+                  {isAddingWhitelist ? 'Сохранение...' : '🛡️ Добавить в исключения'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: MANUAL BAN IP */}
+      {isAddModalOpen && (
+        <div className="admin-modal-overlay" onClick={() => !isAdding && setIsAddModalOpen(false)}>
+          <div className="admin-modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px' }}>
+            <h3 className="admin-modal-title">
+              <ShieldAlert size={22} style={{ color: '#ef4444' }} />
+              <span>Ручная блокировка внешнего IP на FortiGate</span>
+            </h3>
+            <form onSubmit={handleAddIndicator} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="form-group">
+                <label>Внешний IP-адрес злоумышленника *</label>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={newIndicatorIp}
+                  onChange={e => setNewIndicatorIp(e.target.value)}
+                  placeholder="Например: 185.220.101.45"
+                  required
+                  autoFocus
+                  style={{ fontFamily: 'monospace' }}
+                />
+                <span className="help-text">Локальные корпоративные адреса и адреса из Белого списка защищены от блокировки.</span>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '16px' }}>
-                <button 
-                  type="button" 
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.88rem' }}>
+                <input
+                  type="checkbox"
+                  checked={newIndicatorPermanent}
+                  onChange={e => setNewIndicatorPermanent(e.target.checked)}
+                  style={{ width: '17px', height: '17px' }}
+                />
+                <span>Бессрочная блокировка (в группу Permanent)</span>
+              </label>
+
+              {!newIndicatorPermanent && (
+                <div className="form-group">
+                  <label>Действует до</label>
+                  <input
+                    type="date"
+                    className="input-field"
+                    value={newIndicatorValidTo}
+                    onChange={e => setNewIndicatorValidTo(e.target.value)}
+                    required
+                  />
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                <button
+                  type="button"
                   className="btn-secondary"
                   onClick={() => setIsAddModalOpen(false)}
                   disabled={isAdding}
                 >
                   Отмена
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   className="btn-primary"
-                  disabled={isAdding || !newIndicatorIp}
+                  disabled={isAdding || !newIndicatorIp.trim()}
                 >
-                  {isAdding ? 'Загрузка...' : 'Заблокировать'}
+                  {isAdding ? 'Отправка на FortiGate...' : '🔒 Заблокировать IP'}
                 </button>
               </div>
             </form>

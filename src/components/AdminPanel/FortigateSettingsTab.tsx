@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../../services/api';
-import { Flame, Key, Layers, Clock, CheckCircle2, AlertTriangle, RefreshCw, Save, ShieldCheck } from 'lucide-react';
+import { Flame, Key, Layers, Clock, CheckCircle2, AlertTriangle, RefreshCw, Save, ShieldCheck, Plus, X } from 'lucide-react';
 
 const DEFAULT_TEMP_GROUPS = [
   'Malicious IP.s KZ-CERT Pulse_1',
@@ -28,6 +28,41 @@ export const FortigateSettingsTab: React.FC<{workspaceId?: string; }> = ({worksp
 
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
+  const [quickExclusionVal, setQuickExclusionVal] = useState('');
+  const [quickExclusionComment, setQuickExclusionComment] = useState('');
+
+  const handleQuickAddExclusion = async () => {
+    const val = quickExclusionVal.trim();
+    if (!val) return;
+    try {
+      const res: any = await apiService.post('/api/fortigate/whitelist', {
+        value: val,
+        comment: quickExclusionComment.trim(),
+        workspaceId
+      });
+      if (res.success) {
+        const list = (res.whitelistEntries || []).map((e: any) => e.value);
+        setSettings(prev => ({ ...prev, whitelistIps: list, whitelistEntries: res.whitelistEntries } as any));
+        setQuickExclusionVal('');
+        setQuickExclusionComment('');
+        setMessage({ text: `🛡️ Исключение "${val}" добавлено в Белый список!`, type: 'success' });
+      }
+    } catch (err: any) {
+      setMessage({ text: err.message || 'Ошибка добавления исключения', type: 'error' });
+    }
+  };
+
+  const handleQuickRemoveExclusion = async (valOrId: string) => {
+    try {
+      const res: any = await apiService.delete(`/api/fortigate/whitelist/${encodeURIComponent(valOrId)}${workspaceId ? `?workspaceId=${workspaceId}` : ''}`);
+      if (res.success) {
+        const list = (res.whitelistEntries || []).map((e: any) => e.value);
+        setSettings(prev => ({ ...prev, whitelistIps: list, whitelistEntries: res.whitelistEntries } as any));
+      }
+    } catch (err: any) {
+      setMessage({ text: err.message || 'Ошибка удаления исключения', type: 'error' });
+    }
+  };
 
   const fetchSettings = async () => {
     try {
@@ -433,16 +468,72 @@ export const FortigateSettingsTab: React.FC<{workspaceId?: string; }> = ({worksp
           </div>
 
           <div className="form-group">
-            <label>Дополнительный Белый список внешних белых IP / подсетей организации (через запятую)</label>
-            <input
-              type="text"
-              className="input-field"
-              value={(settings.whitelistIps || []).join(', ')}
-              onChange={(e) => setSettings({ ...settings, whitelistIps: e.target.value.split(',').map((s: string) => s.trim()).filter(Boolean) })}
-              placeholder="Например: 89.218.x.x, 212.154.x.0/24 (внешние WAN-адреса компании)"
-              style={{ fontFamily: 'monospace', fontSize: '0.86rem' }}
-            />
-            <span className="help-text">Укажите внешние публичные IP-адреса или подсети вашей компании (CIDR), чтобы даже при упоминании их в пересланных письмах система никогда не отправила их в бан.</span>
+            <label>Добавить исключение в Белый список (IP / CIDR / Маска / Домен / Почта)</label>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                className="input-field"
+                value={quickExclusionVal}
+                onChange={e => setQuickExclusionVal(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleQuickAddExclusion(); } }}
+                placeholder="Например: 89.218.40.15 или 212.154.160.0/24 или tenable@enpf.kz"
+                style={{ flex: '2 1 240px', fontFamily: 'monospace', fontSize: '0.86rem' }}
+              />
+              <input
+                type="text"
+                className="input-field"
+                value={quickExclusionComment}
+                onChange={e => setQuickExclusionComment(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleQuickAddExclusion(); } }}
+                placeholder="Комментарий (напр. Шлюз ЕНПФ)"
+                style={{ flex: '1 1 180px', fontSize: '0.86rem' }}
+              />
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleQuickAddExclusion}
+                disabled={!quickExclusionVal.trim()}
+                style={{ borderColor: 'rgba(16, 185, 129, 0.45)', color: '#10b981', fontWeight: 700 }}
+              >
+                <Plus size={16} />
+                <span>Добавить исключение</span>
+              </button>
+            </div>
+            <span className="help-text">
+              Все добавленные сюда адреса, подсети, домены и отправители синхронизированы с вкладкой «Безопасность → Индикаторы FortiGate → Исключения».
+            </span>
+
+            {(settings.whitelistIps || []).length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '12px' }}>
+                {((settings as any).whitelistEntries || (settings.whitelistIps || []).map((v: string) => ({ id: v, value: v }))).map((entry: any) => (
+                  <span
+                    key={entry.id || entry.value}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '6px 12px',
+                      borderRadius: '999px',
+                      background: 'rgba(16, 185, 129, 0.12)',
+                      border: '1px solid rgba(16, 185, 129, 0.35)',
+                      fontSize: '0.82rem',
+                      color: 'hsl(var(--text-primary))'
+                    }}
+                  >
+                    <strong style={{ fontFamily: 'monospace', color: '#10b981' }}>{entry.value}</strong>
+                    {entry.comment && <span style={{ color: 'hsl(var(--text-secondary))', fontSize: '0.78rem' }}>({entry.comment})</span>}
+                    <button
+                      type="button"
+                      onClick={() => handleQuickRemoveExclusion(entry.id || entry.value)}
+                      title="Удалить исключение"
+                      style={{ color: '#ef4444', display: 'inline-flex', alignItems: 'center', padding: '2px' }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -456,7 +547,7 @@ export const FortigateSettingsTab: React.FC<{workspaceId?: string; }> = ({worksp
             style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
           >
             <RefreshCw size={16} className={isTesting ? 'animate-spin' : ''} />
-            <span>{isTesting ? 'Проверка связи с FortiGate...' : 'Проверить соединение (Тест 1.1.1.1)'}</span>
+            <span>{isTesting ? 'Проверка связи с FortiGate...' : 'Проверить соединение (Тест 203.0.113.1)'}</span>
           </button>
           <button
             type="submit"

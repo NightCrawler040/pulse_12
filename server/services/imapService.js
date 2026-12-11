@@ -3,7 +3,7 @@ import { simpleParser } from 'mailparser';
 import sanitizeHtml from 'sanitize-html';
 import { parseHrOrderPDF } from './hrOrderParser.js';
 import { saveCollection } from '../db.js';
-import { banIpAddress, allocateFortigateGroup, isProtectedIp } from './fortigateService.js';
+import { banIpAddress, allocateFortigateGroup, isProtectedIp, normalizeWhitelistEntries, isExcludedDomainOrEmail } from './fortigateService.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -84,10 +84,13 @@ const processEmail = async (message, uid) => {
     const rawSubject = String(parsedMail.subject || '').trim();
     const imapOwnUser = String(currentDbData.imapSettings?.user || '').trim().toLowerCase();
     const smtpOwnFrom = String(currentDbData.mailSettings?.from || '').trim().toLowerCase();
+    const fgCfgTop = currentDbData.fortigateSettings?.['WS-1'] || currentDbData.fortigateSettings || {};
+    const whitelistTop = normalizeWhitelistEntries(fgCfgTop);
     const isSelfNotification =
       (imapOwnUser && senderEmail === imapOwnUser) ||
       (smtpOwnFrom && senderEmail === smtpOwnFrom) ||
       senderEmail.startsWith('aria-ops@') ||
+      isExcludedDomainOrEmail(senderEmail, whitelistTop) ||
       /^\[Pulse\]/i.test(rawSubject) ||
       /VMware Aria Operations|Уведомление Pulse/i.test(rawSubject);
 
@@ -196,9 +199,10 @@ const processEmail = async (message, uid) => {
 
     const rawFoundIps = bodyText.match(IP_REGEX) || [];
     const fgCfgForFilter = currentDbData.fortigateSettings?.['WS-1'] || currentDbData.fortigateSettings || {};
+    const whitelistForFilter = normalizeWhitelistEntries(fgCfgForFilter);
     const skippedInternalIps = [];
     const foundIps = [...new Set(rawFoundIps)].filter(ip => {
-      const check = isProtectedIp(ip, fgCfgForFilter.whitelistIps);
+      const check = isProtectedIp(ip, whitelistForFilter);
       if (check.protected) {
         skippedInternalIps.push(ip);
         return false;
@@ -209,9 +213,9 @@ const processEmail = async (message, uid) => {
       console.warn(`🛡️ [SOAR Guard] Исключены внутренние/защищенные IP из письма (${skippedInternalIps.join(', ')}) — защита от самоблокировки!`);
     }
 
-    const foundDomains = (bodyText.match(DNS_DOMAIN_REGEX) || []).filter(d => !/enpf\.kz$/i.test(d));
+    const foundDomains = (bodyText.match(DNS_DOMAIN_REGEX) || []).filter(d => !/enpf\.kz$/i.test(d) && !isExcludedDomainOrEmail(d, whitelistForFilter));
     const foundDnsQueries = bodyText.match(DNS_QUERY_REGEX) || [];
-    const foundEmails = bodyText.match(EMAIL_REGEX) || [];
+    const foundEmails = (bodyText.match(EMAIL_REGEX) || []).filter(e => !isExcludedDomainOrEmail(e, whitelistForFilter));
     
     const foundMd5 = bodyText.match(MD5_REGEX) || [];
     const foundSha1 = bodyText.match(SHA1_REGEX) || [];

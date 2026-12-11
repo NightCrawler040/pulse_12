@@ -36,10 +36,97 @@ const matchesCidr = (ip, cidr) => {
   return (ipNum & mask) === (rangeNum & mask);
 };
 
-/**
- * Проверяет, является ли IP локальным/внутренним корпоративным (RFC 1918),
- * зарезервированным или входящим в Белый список организации (защита от самоблокировки).
- */
+const matchesWildcardOrRange = (ip, pattern) => {
+  const cleanPattern = String(pattern || '').trim();
+  if (!cleanPattern) return false;
+  if (cleanPattern.includes('/')) {
+    return matchesCidr(ip, cleanPattern);
+  }
+  if (cleanPattern.includes('*')) {
+    const regexStr = '^' + cleanPattern.split('.').map(part => part === '*' ? '\\d{1,3}' : part.replace(/[^0-9]/g, '')).join('\\.') + '$';
+    return new RegExp(regexStr).test(ip);
+  }
+  if (cleanPattern.includes('-')) {
+    const [startIp, endPart] = cleanPattern.split('-').map(s => s.trim());
+    const ipNum = ipToInt(ip);
+    const startNum = ipToInt(startIp);
+    let endIp = endPart;
+    if (endPart && !endPart.includes('.')) {
+      const prefix = startIp.split('.').slice(0, 3).join('.');
+      endIp = `${prefix}.${endPart}`;
+    }
+    const endNum = ipToInt(endIp);
+    if (ipNum !== null && startNum !== null && endNum !== null) {
+      return ipNum >= Math.min(startNum, endNum) && ipNum <= Math.max(startNum, endNum);
+    }
+  }
+  return String(ip).trim() === cleanPattern;
+};
+
+export const normalizeWhitelistEntries = (settings = {}) => {
+  const entries = [];
+  const seen = new Set();
+
+  if (Array.isArray(settings.whitelistEntries)) {
+    for (const item of settings.whitelistEntries) {
+      if (!item || !item.value) continue;
+      const val = String(item.value).trim();
+      const key = val.toLowerCase();
+      if (!val || seen.has(key)) continue;
+      seen.add(key);
+      entries.push({
+        id: item.id || `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        value: val,
+        type: item.type || (val.includes('@') ? 'email' : /[a-zA-Z]/.test(val) ? 'domain' : val.includes('/') || val.includes('*') || val.includes('-') ? 'cidr' : 'ip'),
+        comment: item.comment || '',
+        addedBy: item.addedBy || 'Администратор',
+        createdAt: item.createdAt || new Date().toISOString()
+      });
+    }
+  }
+
+  const rawIps = Array.isArray(settings.whitelistIps)
+    ? settings.whitelistIps
+    : (settings.whitelistIps ? String(settings.whitelistIps).split(',').map(s => s.trim()).filter(Boolean) : []);
+
+  for (const raw of rawIps) {
+    const val = typeof raw === 'object' ? String(raw.value || '').trim() : String(raw || '').trim();
+    const key = val.toLowerCase();
+    if (!val || seen.has(key)) continue;
+    seen.add(key);
+    entries.push({
+      id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      value: val,
+      type: val.includes('@') ? 'email' : /[a-zA-Z]/.test(val) ? 'domain' : val.includes('/') || val.includes('*') || val.includes('-') ? 'cidr' : 'ip',
+      comment: 'Из настроек FortiGate',
+      addedBy: 'Администратор',
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  return entries;
+};
+
+export const isExcludedDomainOrEmail = (targetStr, customWhitelist = []) => {
+  const clean = String(targetStr || '').trim().toLowerCase();
+  if (!clean) return false;
+  const list = Array.isArray(customWhitelist)
+    ? customWhitelist
+    : String(customWhitelist || '').split(',').map(s => s.trim()).filter(Boolean);
+
+  for (const item of list) {
+    const val = String(typeof item === 'object' ? item.value : item || '').trim().toLowerCase();
+    if (!val) continue;
+    if (clean === val) return true;
+    if (!val.includes('@') && /[a-z]/.test(val)) {
+      const domainClean = val.replace(/^\*\./, '');
+      if (clean === domainClean || clean.endsWith('.' + domainClean) || clean.endsWith('@' + domainClean)) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
 export const isProtectedIp = (ip, customWhitelist = []) => {
   const cleanIp = String(ip || '').trim();
   const parts = cleanIp.split('.').map(Number);
@@ -91,10 +178,11 @@ export const isProtectedIp = (ip, customWhitelist = []) => {
     : String(customWhitelist || '').split(',').map(s => s.trim()).filter(Boolean);
 
   for (const entry of list) {
-    const cleanEntry = String(entry || '').trim();
-    if (!cleanEntry) continue;
-    if (matchesCidr(cleanIp, cleanEntry)) {
-      return { protected: true, reason: `Белый список организации (${cleanEntry})` };
+    const cleanEntry = String(typeof entry === 'object' ? entry.value : entry || '').trim();
+    const comment = typeof entry === 'object' && entry.comment ? ` — ${entry.comment}` : '';
+    if (!cleanEntry || /[a-zA-Z@]/.test(cleanEntry)) continue;
+    if (matchesWildcardOrRange(cleanIp, cleanEntry)) {
+      return { protected: true, reason: `Исключение / Белый список (${cleanEntry}${comment})` };
     }
   }
 

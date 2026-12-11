@@ -1,11 +1,26 @@
 import { saveCollection } from '../db.js';
 import express from 'express';
-import { banIpAddress, unbanIpAddress, allocateFortigateGroup, isProtectedIp } from '../services/fortigateService.js';
+import {
+  banIpAddress,
+  unbanIpAddress,
+  allocateFortigateGroup,
+  isProtectedIp,
+  normalizeWhitelistEntries
+} from '../services/fortigateService.js';
 
 const DEFAULT_TEMP_GROUPS = [
   'Malicious IP.s KZ-CERT Pulse_1',
   'Malicious IP.s KZ-CERT Pulse_2',
   'Malicious IP.s KZ-CERT Pulse_3'
+];
+
+const BUILT_IN_EXCLUSIONS = [
+  { value: '10.0.0.0/8', type: 'cidr', comment: 'Внутренняя сеть RFC 1918 & Docker (системная защита)' },
+  { value: '172.16.0.0/12', type: 'cidr', comment: 'Корпоративная инфраструктура 172.16.x.x – 172.31.x.x (включая Pulse 172.31.71.55 и FortiGate)' },
+  { value: '192.168.0.0/16', type: 'cidr', comment: 'Локальная сеть RFC 1918 (системная защита)' },
+  { value: '127.0.0.0/8', type: 'cidr', comment: 'Loopback интерфейс (системная защита)' },
+  { value: '1.1.1.1, 8.8.8.8, 9.9.9.9', type: 'ip', comment: 'Глобальные корневые DNS-резолверы' },
+  { value: '*.enpf.kz / pulse@enpf.kz', type: 'domain', comment: 'Домен компании и собственные системные уведомления Pulse / Aria Ops' }
 ];
 
 function computeGroupCapacities(bannedIps = []) {
@@ -17,23 +32,39 @@ function computeGroupCapacities(bannedIps = []) {
   return capacities;
 }
 
+function getWorkspaceFgSettings(dbData, workspaceId) {
+  if (!dbData.fortigateSettings) dbData.fortigateSettings = {};
+  if (workspaceId && dbData.fortigateSettings[workspaceId]) {
+    return dbData.fortigateSettings[workspaceId];
+  }
+  return dbData.fortigateSettings['WS-1'] || dbData.fortigateSettings || {};
+}
+
+function saveWorkspaceFgSettings(dbData, workspaceId, updatedObj) {
+  if (!dbData.fortigateSettings) dbData.fortigateSettings = {};
+  if (workspaceId) {
+    dbData.fortigateSettings[workspaceId] = updatedObj;
+  } else {
+    dbData.fortigateSettings = { ...dbData.fortigateSettings, ...updatedObj };
+  }
+  if (dbData.fortigateSettings['WS-1'] || !workspaceId || workspaceId === 'WS-1') {
+    dbData.fortigateSettings['WS-1'] = updatedObj;
+  }
+}
+
 export default function createFortigateRouter(requireAuth, requireAdmin) {
   const router = express.Router();
 
   router.get('/settings', requireAdmin, async (req, res) => {
     const { workspaceId } = req.query;
-    if (!req.dbData.fortigateSettings) req.dbData.fortigateSettings = {};
-    const rawSettings = workspaceId
-      ? (req.dbData.fortigateSettings[workspaceId] || req.dbData.fortigateSettings || {})
-      : (req.dbData.fortigateSettings['WS-1'] || req.dbData.fortigateSettings || {});
+    const rawSettings = getWorkspaceFgSettings(req.dbData, workspaceId);
 
     const tempGroups = (Array.isArray(rawSettings.tempGroups) && rawSettings.tempGroups.length > 0)
       ? rawSettings.tempGroups
       : DEFAULT_TEMP_GROUPS;
 
-    const whitelistIps = Array.isArray(rawSettings.whitelistIps)
-      ? rawSettings.whitelistIps
-      : (rawSettings.whitelistIps ? String(rawSettings.whitelistIps).split(',').map(s => s.trim()).filter(Boolean) : []);
+    const whitelistEntries = normalizeWhitelistEntries(rawSettings);
+    const whitelistIps = whitelistEntries.map(e => e.value);
 
     res.json({
       enabled: !!rawSettings.enabled,
@@ -46,6 +77,7 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
       permGroup: rawSettings.permGroup || 'Pulse_Perm',
       maxPerGroup: rawSettings.maxPerGroup || 600,
       whitelistIps,
+      whitelistEntries,
       groupCapacities: computeGroupCapacities(req.dbData.bannedIps || []),
       apiToken: rawSettings.apiToken ? '********' : ''
     });
@@ -53,11 +85,8 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
 
   router.post('/settings', requireAdmin, async (req, res) => {
     const { workspaceId, groupCapacities, ...updates } = req.body || {};
-    if (!req.dbData.fortigateSettings) req.dbData.fortigateSettings = {};
+    const current = getWorkspaceFgSettings(req.dbData, workspaceId);
 
-    const current = workspaceId
-      ? (req.dbData.fortigateSettings[workspaceId] || req.dbData.fortigateSettings || {})
-      : (req.dbData.fortigateSettings['WS-1'] || req.dbData.fortigateSettings || {});
     const isMaskedOrEmpty =
       updates.apiToken === '********' ||
       updates.apiToken === '••••••••' ||
@@ -65,11 +94,26 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
       (!updates.apiToken && current.apiToken);
     const apiToken = isMaskedOrEmpty ? current.apiToken : updates.apiToken;
 
-    const whitelistIps = Array.isArray(updates.whitelistIps)
-      ? updates.whitelistIps
-      : (updates.whitelistIps !== undefined
-          ? String(updates.whitelistIps).split(',').map(s => s.trim()).filter(Boolean)
-          : (current.whitelistIps || []));
+    let whitelistEntries = normalizeWhitelistEntries(current);
+    if (Array.isArray(updates.whitelistEntries)) {
+      whitelistEntries = normalizeWhitelistEntries({ whitelistEntries: updates.whitelistEntries });
+    } else if (updates.whitelistIps !== undefined) {
+      const incoming = Array.isArray(updates.whitelistIps)
+        ? updates.whitelistIps
+        : String(updates.whitelistIps).split(',').map(s => s.trim()).filter(Boolean);
+      const existingMap = new Map(whitelistEntries.map(e => [e.value.toLowerCase(), e]));
+      whitelistEntries = incoming.map(val => {
+        const cleanVal = String(val).trim();
+        return existingMap.get(cleanVal.toLowerCase()) || {
+          id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          value: cleanVal,
+          type: cleanVal.includes('@') ? 'email' : /[a-zA-Z]/.test(cleanVal) ? 'domain' : cleanVal.includes('/') || cleanVal.includes('*') || cleanVal.includes('-') ? 'cidr' : 'ip',
+          comment: 'Добавлено в настройках FortiGate',
+          addedBy: req.currentUser?.name || 'Администратор',
+          createdAt: new Date().toISOString()
+        };
+      });
+    }
 
     const merged = {
       ...current,
@@ -79,18 +123,12 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
         : (current.tempGroups || DEFAULT_TEMP_GROUPS),
       permGroup: updates.permGroup || current.permGroup || 'Pulse_Perm',
       maxPerGroup: Number(updates.maxPerGroup) || current.maxPerGroup || 600,
-      whitelistIps,
+      whitelistEntries,
+      whitelistIps: whitelistEntries.map(e => e.value),
       apiToken
     };
 
-    if (workspaceId) {
-      req.dbData.fortigateSettings[workspaceId] = merged;
-    } else {
-      req.dbData.fortigateSettings = { ...req.dbData.fortigateSettings, ...merged };
-      if (req.dbData.fortigateSettings['WS-1']) {
-        req.dbData.fortigateSettings['WS-1'] = merged;
-      }
-    }
+    saveWorkspaceFgSettings(req.dbData, workspaceId, merged);
     await saveCollection('fortigateSettings', req.dbData.fortigateSettings);
 
     res.json({
@@ -103,16 +141,117 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
     });
   });
 
+  // --- WHITELIST / EXCLUSIONS CRUD ---
+  router.get('/whitelist', requireAuth, async (req, res) => {
+    const { workspaceId } = req.query;
+    const current = getWorkspaceFgSettings(req.dbData, workspaceId);
+    const entries = normalizeWhitelistEntries(current);
+    res.json({
+      success: true,
+      whitelistEntries: entries,
+      builtInExclusions: BUILT_IN_EXCLUSIONS
+    });
+  });
+
+  router.post('/whitelist', requireAuth, async (req, res) => {
+    if (req.currentUser?.roleType !== 'admin' && req.currentUser?.roleType !== 'manager') {
+      return res.status(403).json({ success: false, error: 'Добавлять исключения могут только администраторы и руководители' });
+    }
+    const { value, comment, workspaceId } = req.body || {};
+    const cleanValue = String(value || '').trim();
+    if (!cleanValue) {
+      return res.status(400).json({ success: false, error: 'Укажите IP-адрес, подсеть (CIDR), домен или e-mail для исключения' });
+    }
+
+    const current = getWorkspaceFgSettings(req.dbData, workspaceId);
+    const entries = normalizeWhitelistEntries(current);
+
+    if (entries.some(e => e.value.toLowerCase() === cleanValue.toLowerCase())) {
+      return res.status(400).json({ success: false, error: `"${cleanValue}" уже находится в списке исключений` });
+    }
+
+    const inferredType = cleanValue.includes('@')
+      ? 'email'
+      : /[a-zA-Z]/.test(cleanValue)
+        ? 'domain'
+        : (cleanValue.includes('/') || cleanValue.includes('*') || cleanValue.includes('-'))
+          ? 'cidr'
+          : 'ip';
+
+    const newEntry = {
+      id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      value: cleanValue,
+      type: inferredType,
+      comment: String(comment || '').trim(),
+      addedBy: req.currentUser?.name || req.currentUser?.login || 'Администратор',
+      createdAt: new Date().toISOString()
+    };
+
+    const nextEntries = [newEntry, ...entries];
+    const updatedSettings = {
+      ...current,
+      whitelistEntries: nextEntries,
+      whitelistIps: nextEntries.map(e => e.value)
+    };
+
+    saveWorkspaceFgSettings(req.dbData, workspaceId, updatedSettings);
+    await saveCollection('fortigateSettings', req.dbData.fortigateSettings);
+
+    // Если среди уже заблокированных IP есть адреса, подпадающие под новое исключение — сразу разбаниваем и очищаем!
+    let autoUnbannedIps = [];
+    if (Array.isArray(req.dbData.bannedIps) && req.dbData.bannedIps.length > 0) {
+      const matchedBans = req.dbData.bannedIps.filter(b => isProtectedIp(b.ip, nextEntries).protected);
+      if (matchedBans.length > 0) {
+        for (const rec of matchedBans) {
+          if (updatedSettings.enabled && updatedSettings.unbanUrl) {
+            await unbanIpAddress(updatedSettings, rec.ip, rec.fortigateGroup || DEFAULT_TEMP_GROUPS[0]);
+          }
+          autoUnbannedIps.push(rec.ip);
+        }
+        req.dbData.bannedIps = req.dbData.bannedIps.filter(b => !isProtectedIp(b.ip, nextEntries).protected);
+        await saveCollection('bannedIps', req.dbData.bannedIps);
+      }
+    }
+
+    console.log(`🛡️ [FortiGate Whitelist] Добавлено исключение "${cleanValue}" (${newEntry.addedBy}). Авто-разбанено: ${autoUnbannedIps.length}`);
+    res.json({
+      success: true,
+      entry: newEntry,
+      whitelistEntries: nextEntries,
+      autoUnbannedIps
+    });
+  });
+
+  router.delete('/whitelist/:id', requireAuth, async (req, res) => {
+    if (req.currentUser?.roleType !== 'admin' && req.currentUser?.roleType !== 'manager') {
+      return res.status(403).json({ success: false, error: 'Удалять исключения могут только администраторы и руководители' });
+    }
+    const { id } = req.params;
+    const { workspaceId } = req.query;
+    const current = getWorkspaceFgSettings(req.dbData, workspaceId);
+    const entries = normalizeWhitelistEntries(current);
+    const nextEntries = entries.filter(e => e.id !== id && e.value !== id);
+
+    const updatedSettings = {
+      ...current,
+      whitelistEntries: nextEntries,
+      whitelistIps: nextEntries.map(e => e.value)
+    };
+
+    saveWorkspaceFgSettings(req.dbData, workspaceId, updatedSettings);
+    await saveCollection('fortigateSettings', req.dbData.fortigateSettings);
+
+    res.json({ success: true, whitelistEntries: nextEntries });
+  });
+
   router.post('/test', requireAdmin, async (req, res) => {
     const { workspaceId } = req.body || {};
-    const current = workspaceId && req.dbData.fortigateSettings
-      ? (req.dbData.fortigateSettings[workspaceId] || req.dbData.fortigateSettings || {})
-      : (req.dbData.fortigateSettings?.['WS-1'] || req.dbData.fortigateSettings || {});
+    const current = getWorkspaceFgSettings(req.dbData, workspaceId);
     if (!current.enabled || !current.banUrl || !current.apiToken) {
       return res.status(400).json({ success: false, error: 'Интеграция не настроена или нет URL/токена.' });
     }
     try {
-      const testIp = '203.0.113.1'; // RFC 5737 TEST-NET-3 documentation IP
+      const testIp = '203.0.113.1';
       const testGroup = (Array.isArray(current.tempGroups) && current.tempGroups[0]) || current.permGroup || DEFAULT_TEMP_GROUPS[0];
       const success = await banIpAddress(current, testIp, testGroup, { isConnectionTest: true });
       if (success) {
@@ -128,18 +267,20 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
     }
   });
 
-  router.get('/banned-ips', requireAdmin, async (req, res) => {
+  router.get('/banned-ips', requireAuth, async (req, res) => {
     res.json({ success: true, bannedIps: req.dbData.bannedIps || [] });
   });
 
-  router.post('/ban', requireAdmin, async (req, res) => {
+  router.post('/ban', requireAuth, async (req, res) => {
+    if (req.currentUser?.roleType !== 'admin' && req.currentUser?.roleType !== 'manager') {
+      return res.status(403).json({ success: false, error: 'Блокировать IP могут только администраторы и руководители' });
+    }
     const { ip, expiresAt, isPermanent, workspaceId } = req.body;
     if (!ip) return res.status(400).json({ success: false, error: 'IP адрес не указан' });
-    const settings = workspaceId && req.dbData.fortigateSettings
-      ? (req.dbData.fortigateSettings[workspaceId] || req.dbData.fortigateSettings || {})
-      : (req.dbData.fortigateSettings?.['WS-1'] || req.dbData.fortigateSettings || {});
+    const settings = getWorkspaceFgSettings(req.dbData, workspaceId);
+    const whitelist = normalizeWhitelistEntries(settings);
 
-    const protectionCheck = isProtectedIp(ip, settings.whitelistIps);
+    const protectionCheck = isProtectedIp(ip, whitelist);
     if (protectionCheck.protected) {
       return res.status(400).json({
         success: false,
@@ -151,7 +292,7 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
       let success = true;
       const assignedGroup = allocateFortigateGroup(req.dbData.bannedIps || [], isPermanent, settings);
       if (settings.enabled && settings.banUrl) {
-        success = await banIpAddress(settings, ip, assignedGroup);
+        success = await banIpAddress({ ...settings, whitelistIps: whitelist }, ip, assignedGroup);
       }
 
       if (success) {
@@ -179,12 +320,15 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
     }
   });
 
-  router.post('/unban', requireAdmin, async (req, res) => {
+  router.post('/unban', requireAuth, async (req, res) => {
+    if (req.currentUser?.roleType !== 'admin' && req.currentUser?.roleType !== 'manager') {
+      return res.status(403).json({ success: false, error: 'Разблокировать IP могут только администраторы и руководители' });
+    }
     const { ip, workspaceId, forceLocal } = req.body;
     if (!ip) return res.status(400).json({ success: false, error: 'IP адрес не указан' });
-    const settings = workspaceId && req.dbData.fortigateSettings
-      ? (req.dbData.fortigateSettings[workspaceId] || req.dbData.fortigateSettings || {})
-      : (req.dbData.fortigateSettings?.['WS-1'] || req.dbData.fortigateSettings || {});
+    const settings = getWorkspaceFgSettings(req.dbData, workspaceId);
+    const whitelist = normalizeWhitelistEntries(settings);
+
     try {
       let fgUnbanned = true;
       const banRecord = (req.dbData.bannedIps || []).find(b => b.ip === ip);
@@ -193,7 +337,7 @@ export default function createFortigateRouter(requireAuth, requireAdmin) {
         fgUnbanned = await unbanIpAddress(settings, ip, groupToUnban);
       }
 
-      if (fgUnbanned || forceLocal || isProtectedIp(ip, settings.whitelistIps).protected) {
+      if (fgUnbanned || forceLocal || isProtectedIp(ip, whitelist).protected) {
         if (req.dbData.bannedIps) {
           req.dbData.bannedIps = req.dbData.bannedIps.filter(b => b.ip !== ip);
           await saveCollection('bannedIps', req.dbData.bannedIps);

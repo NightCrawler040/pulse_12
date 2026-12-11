@@ -223,7 +223,7 @@ export const SecurityCenter: React.FC = () => {
 
       {/* Filters & Search */}
       
-        {systemTab === 'hr_orders' ? (
+        {systemTab === 'fortigate' ? <FortigateTable /> : systemTab === 'hr_orders' ? (
           <HrOrdersDashboard />
         ) : (
           <>
