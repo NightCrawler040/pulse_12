@@ -148,7 +148,7 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [viewMode, setViewModeState] = useState<ViewMode>(() => {
     const path = window.location.pathname.replace(/^\//, '').toLowerCase();
-    const validModes: ViewMode[] = ['board', 'backlog', 'workload', 'analytics', 'security', 'architecture', 'profile', 'admin'];
+    const validModes: ViewMode[] = ['board', 'backlog', 'workload', 'analytics', 'wrapped', 'security', 'architecture', 'profile', 'admin'];
     if (validModes.includes(path as ViewMode)) {
       return path as ViewMode;
     }
@@ -166,7 +166,7 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const handlePopState = () => {
       const path = window.location.pathname.replace(/^\//, '').toLowerCase();
-      const validModes: ViewMode[] = ['board', 'backlog', 'workload', 'analytics', 'security', 'architecture', 'profile', 'admin'];
+      const validModes: ViewMode[] = ['board', 'backlog', 'workload', 'analytics', 'wrapped', 'security', 'architecture', 'profile', 'admin'];
       if (validModes.includes(path as ViewMode)) {
         setViewModeState(path as ViewMode);
       } else {

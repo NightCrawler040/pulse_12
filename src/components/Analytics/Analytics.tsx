@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { useTaskContext } from '../../context/TaskContext';
 import { useAuth } from '../../context/AuthContext';
-import { BarChart3, TrendingUp, Clock, AlertCircle, Award, Download, Loader2 } from 'lucide-react';
+import { BarChart3, TrendingUp, Clock, AlertCircle, Award, Download, Loader2, Sparkles } from 'lucide-react';
 import './Analytics.css';
 
 export const Analytics: React.FC = () => {
-  const { filteredTasks, users, groups, activeSprintId, filters } = useTaskContext();
+  const { filteredTasks, users, groups, activeSprintId, filters, setViewMode } = useTaskContext();
   const tasks = filteredTasks; // Bug #6 Fix: map tasks to filteredTasks for all calculations
   const { currentUser, isManagerOrAdmin } = useAuth();
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
@@ -94,7 +94,28 @@ export const Analytics: React.FC = () => {
             Метрики производительности, распределение Story Points и анализ загрузки {employeeUsers.length} сотрудников компании.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setViewMode('wrapped')}
+            style={{
+              padding: '10px 16px',
+              borderRadius: '10px',
+              background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.18), rgba(56, 189, 248, 0.18))',
+              border: '1px solid rgba(251, 191, 36, 0.45)',
+              color: '#fde68a',
+              fontWeight: 700,
+              fontSize: '0.9rem',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: '0 6px 18px rgba(251, 191, 36, 0.12)'
+            }}
+          >
+            <Sparkles size={17} style={{ color: '#fbbf24' }} />
+            <span>🎄 Итоги Года / Месяца (Wrapped)</span>
+          </button>
           {isManagerOrAdmin && (
             <select 
               value={selectedPdfUserId}

@@ -27,7 +27,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ onOpenNewTaskModalWith
     setActiveTaskModalId,
     filters,
     setFilters,
-    groups
+    groups,
+    globalSettings
   } = useTaskContext();
 
   const { currentUser, isAdmin, isManagerOrAdmin } = useAuth();
@@ -111,12 +112,23 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ onOpenNewTaskModalWith
     moveTask(draggableId, newStatus);
 
     if (newStatus === 'done' && source.droppableId !== 'done') {
-      confetti({
-        particleCount: 100,
-        spread: 70,
-        origin: { y: 0.6 },
-        colors: ['#10B981', '#3B82F6', '#A855F7', '#F59E0B']
-      });
+      const isWinter = globalSettings?.winterMode !== undefined ? !!globalSettings.winterMode : true;
+      if (isWinter) {
+        confetti({
+          particleCount: 90,
+          spread: 85,
+          origin: { y: 0.6 },
+          shapes: ['star', 'circle'],
+          colors: ['#FBBF24', '#E0F2FE', '#38BDF8', '#10B981', '#FFFFFF']
+        });
+      } else {
+        confetti({
+          particleCount: 100,
+          spread: 70,
+          origin: { y: 0.6 },
+          colors: ['#10B981', '#3B82F6', '#A855F7', '#F59E0B']
+        });
+      }
     }
   };
 

@@ -575,3 +575,96 @@ select option {
   --shadow-lg: 0 16px 36px rgba(15, 23, 42, 0.12);
   --shadow-glow: 0 0 20px rgba(14, 165, 233, 0.15);
 }
+
+/* 🎄 Winter Aurora 2027 (Festive Pine, Midnight Sapphire & Warm Gold) */
+[data-theme="winter-aurora"] {
+  --bg-main: 216 52% 6%;
+  --bg-secondary: 214 48% 10%;
+  --bg-tertiary: 212 42% 14%;
+  --bg-card: 214 46% 11%;
+  --bg-card-hover: 212 45% 15%;
+  --bg-glass: rgba(11, 22, 38, 0.88);
+  --bg-glass-hover: rgba(17, 32, 54, 0.95);
+  --border-color: rgba(56, 189, 248, 0.18);
+  --border-color-focus: rgba(251, 191, 36, 0.55);
+
+  --text-primary: 204 45% 97%;
+  --text-secondary: 208 25% 74%;
+  --text-muted: 210 18% 52%;
+
+  --primary: 162 78% 42%;
+  --primary-hover: 162 78% 49%;
+  --primary-glow: rgba(16, 185, 129, 0.28);
+
+  --secondary: 38 92% 52%;
+  --accent: 196 92% 56%;
+
+  --shadow-glow: 0 0 28px rgba(56, 189, 248, 0.22);
+}
+
+/* ❄️ Winter Edition Animations (60 FPS GPU-accelerated) */
+@keyframes pulse-snowfall {
+  0% {
+    transform: translate3d(0, -5vh, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--snow-drift, 18px), 50vh, 0) rotate(180deg);
+  }
+  100% {
+    transform: translate3d(0, 105vh, 0) rotate(360deg);
+  }
+}
+
+@keyframes garland-twinkle {
+  0%, 100% {
+    opacity: 0.95;
+    filter: brightness(1.15);
+  }
+  50% {
+    opacity: 0.45;
+    filter: brightness(0.75);
+  }
+}
+
+.winter-snowflake {
+  position: fixed;
+  top: -24px;
+  pointer-events: none;
+  z-index: 9000;
+  user-select: none;
+  will-change: transform;
+  animation-name: pulse-snowfall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.winter-garland-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 16px;
+  z-index: 8999;
+  pointer-events: none;
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-start;
+  overflow: hidden;
+}
+
+.winter-garland-wire {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, rgba(16,185,129,0.25), rgba(251,191,36,0.25), rgba(56,189,248,0.25));
+}
+
+.winter-garland-bulb {
+  width: 8px;
+  height: 11px;
+  border-radius: 0 0 6px 6px;
+  margin-top: 2px;
+  animation: garland-twinkle 2.6s ease-in-out infinite;
+}

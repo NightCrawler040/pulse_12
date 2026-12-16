@@ -255,19 +255,117 @@ export default function createSettingsRouter(requireAuth, requireAdmin) {
   });
 
   router.get('/global', async (req, res) => {
-    res.json(req.dbData.globalSettings || { theme: 'dark-matte' });
+    const cur = req.dbData.globalSettings || {};
+    res.json({
+      theme: cur.theme || 'dark-matte',
+      winterMode: cur.winterMode !== undefined ? !!cur.winterMode : true,
+      ...cur
+    });
   });
 
   router.post('/global', requireAdmin, async (req, res) => {
     try {
-      const { theme } = req.body;
-      req.dbData.globalSettings = { ...(req.dbData.globalSettings || {}), theme };
+      const updates = req.body || {};
+      const nextSettings = { ...(req.dbData.globalSettings || {}) };
+      if (updates.theme !== undefined) nextSettings.theme = updates.theme;
+      if (updates.winterMode !== undefined) nextSettings.winterMode = !!updates.winterMode;
+      req.dbData.globalSettings = nextSettings;
       await req.broadcastUpdate('globalSettings');
       res.json({ success: true, settings: req.dbData.globalSettings });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Save failed' });
     }
+  });
+
+  // --- PULSE WRAPPED / PERIOD SUMMARY & HIGHLIGHTS ---
+  const DEFAULT_HIGHLIGHTS_2026 = [
+    {
+      id: 'hl-2026-1',
+      periodKey: '2026',
+      badge: '🚀 SOAR Платформа',
+      title: 'Запуск и промышленная эксплуатация экосистемы Pulse12 Corporate',
+      description: 'Развёрнута единая платформа оркестрации ИБ, объединившая Канбан-пространства департаментов, авто-блокировку угроз на FortiGate, фиды Kaspersky KATA и триаж уязвимостей DerScanner.',
+      authorName: 'ДКБ',
+      createdAt: '2026-12-01T10:00:00.000Z'
+    },
+    {
+      id: 'hl-2026-2',
+      periodKey: '2026',
+      badge: '🛡️ Автоматизация JML & KZ-CERT',
+      title: 'Полная автоматизация обработки бюллетеней KZ-CERT и кадровых приказов JML',
+      description: 'Внедрён IMAP-конвейер разбора индикаторов компрометации с защитой инфраструктуры Anti-Self-Ban и единый реестр контроля доступов по 5 контурам защиты (AD, KES, DLP, Staffcop, Cisco Duo).',
+      authorName: 'ДКБ',
+      createdAt: '2026-12-10T10:00:00.000Z'
+    },
+    {
+      id: 'hl-2026-3',
+      periodKey: '2026',
+      badge: '🔒 Защищённость и Аудит',
+      title: 'Устранение критических CVE и создание интерактивной карты архитектуры ДКБ',
+      description: 'Проведён комплексный аудит безопасности, внедрены ежедневные авто-снапшоты БД, архивация спринтов и интерактивный визуальный паспорт систем ДКБ для внешних и внутренних проверок.',
+      authorName: 'ДКБ',
+      createdAt: '2026-12-15T10:00:00.000Z'
+    }
+  ];
+
+  router.get('/wrapped-data', requireAuth, async (req, res) => {
+    if (!Array.isArray(req.dbData.periodHighlights) || req.dbData.periodHighlights.length === 0) {
+      req.dbData.periodHighlights = JSON.parse(JSON.stringify(DEFAULT_HIGHLIGHTS_2026));
+      await saveCollection('periodHighlights', req.dbData.periodHighlights);
+    }
+
+    const bannedIpsMeta = (req.dbData.bannedIps || []).map(b => ({
+      bannedAt: b.bannedAt || Date.now(),
+      isPermanent: !!b.isPermanent,
+      fortigateGroup: b.fortigateGroup || 'Malicious IP.s KZ-CERT Pulse_1'
+    }));
+
+    const kataHashesMeta = (req.dbData.kataHashes || []).map(h => ({
+      addedAt: h.addedAt || Date.now(),
+      type: h.type || 'SHA-256',
+      source: h.source || 'KZ-CERT'
+    }));
+
+    res.json({
+      success: true,
+      bannedIpsMeta,
+      kataHashesMeta,
+      periodHighlights: req.dbData.periodHighlights || []
+    });
+  });
+
+  router.post('/period-highlights', requireAuth, async (req, res) => {
+    if (req.currentUser?.roleType !== 'admin' && req.currentUser?.roleType !== 'manager') {
+      return res.status(403).json({ error: 'Добавлять ключевые достижения могут только руководители и администраторы' });
+    }
+    const { periodKey, title, description, badge } = req.body || {};
+    if (!title || !String(title).trim()) {
+      return res.status(400).json({ error: 'Укажите заголовок достижения' });
+    }
+    if (!Array.isArray(req.dbData.periodHighlights)) req.dbData.periodHighlights = [];
+    const newHighlight = {
+      id: `hl-${Date.now()}`,
+      periodKey: String(periodKey || new Date().getFullYear()),
+      badge: String(badge || '🏆 Достижение ДКБ').trim(),
+      title: String(title).trim(),
+      description: String(description || '').trim(),
+      authorName: req.currentUser?.name || 'Руководитель',
+      createdAt: new Date().toISOString()
+    };
+    req.dbData.periodHighlights.unshift(newHighlight);
+    await saveCollection('periodHighlights', req.dbData.periodHighlights);
+    res.json({ success: true, highlight: newHighlight, periodHighlights: req.dbData.periodHighlights });
+  });
+
+  router.delete('/period-highlights/:id', requireAuth, async (req, res) => {
+    if (req.currentUser?.roleType !== 'admin' && req.currentUser?.roleType !== 'manager') {
+      return res.status(403).json({ error: 'Удалять достижения могут только руководители и администраторы' });
+    }
+    const { id } = req.params;
+    req.dbData.periodHighlights = (req.dbData.periodHighlights || []).filter(h => h.id !== id);
+    await saveCollection('periodHighlights', req.dbData.periodHighlights);
+    res.json({ success: true, periodHighlights: req.dbData.periodHighlights });
   });
 
   router.get('/mail', requireAdmin, async (req, res) => {

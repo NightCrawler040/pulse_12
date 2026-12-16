@@ -1,16 +1,18 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useTaskContext } from '../../context/TaskContext';
 import { useAuth } from '../../context/AuthContext';
-import { Search, Plus, X, Key, Bell, ShieldAlert, FileText, Command, ArrowRight } from 'lucide-react';
+import { Search, Plus, X, Key, Bell, ShieldAlert, FileText, Command, ArrowRight, Sparkles, Snowflake } from 'lucide-react';
 import { NotificationPopover } from '../Notifications/NotificationPopover';
 import './TopBar.css';
 
 interface TopBarProps {
   onOpenNewTaskModal: () => void;
   onOpenLoginModal: () => void;
+  localSnowPaused?: boolean;
+  onToggleSnowPause?: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginModal }) => {
+export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginModal, localSnowPaused = false, onToggleSnowPause }) => {
   const { 
     viewMode, 
     setViewMode,
@@ -24,8 +26,11 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
     isServerConnected,
     onlineUserIds,
     setIsNetworkModalOpen,
-    notifications
+    notifications,
+    globalSettings
   } = useTaskContext();
+
+  const isWinterActive = globalSettings?.winterMode !== undefined ? !!globalSettings.winterMode : true;
   
   const { currentUser, isAdmin } = useAuth();
 
@@ -272,6 +277,50 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
 
         {/* Right Side: Live SecOps Status Pills & Global Actions */}
         <div className="topbar-right">
+          {currentUser && (
+            <button
+              className="btn-secondary"
+              onClick={() => setViewMode('wrapped')}
+              title="Открыть Итоги Года, Квартала и Месяца (Pulse Wrapped)"
+              style={{
+                padding: '5px 11px',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                background: viewMode === 'wrapped'
+                  ? 'linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(56, 189, 248, 0.24))'
+                  : 'linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(56, 189, 248, 0.12))',
+                borderColor: 'rgba(251, 191, 36, 0.45)',
+                color: '#fbbf24',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+            >
+              <Sparkles size={14} />
+              <span>{isWinterActive ? `🎄 Итоги ${new Date().getFullYear()}` : `Итоги ${new Date().getFullYear()}`}</span>
+            </button>
+          )}
+
+          {currentUser && isWinterActive && onToggleSnowPause && (
+            <button
+              className="btn-secondary"
+              onClick={onToggleSnowPause}
+              title={localSnowPaused ? 'Включить новогодний снегопад' : 'Приостановить снегопад на этом устройстве'}
+              style={{
+                padding: '5px 8px',
+                fontSize: '0.76rem',
+                background: localSnowPaused ? 'rgba(255,255,255,0.04)' : 'rgba(56, 189, 248, 0.14)',
+                borderColor: localSnowPaused ? 'rgba(255,255,255,0.1)' : 'rgba(56, 189, 248, 0.4)',
+                color: localSnowPaused ? 'hsl(var(--text-secondary))' : '#38bdf8',
+                opacity: localSnowPaused ? 0.6 : 1,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}
+            >
+              <Snowflake size={14} />
+            </button>
+          )}
           {currentUser && activeCritFindingsCount > 0 && (
             <button
               className="btn-secondary"
@@ -425,6 +474,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
                   { mode: 'security', label: '🛡️ Центр Безопасности и JML' },
                   { mode: 'architecture', label: '🗺️ Схема архитектуры ДКБ' },
                   { mode: 'analytics', label: '📊 Аналитика и PDF отчеты' },
+                  { mode: 'wrapped', label: '🎄 Итоги Года и Месяца (Wrapped)' },
                   ...(isAdmin ? [{ mode: 'admin', label: '⚙️ Админ-панель и Live Логи' }] : [])
                 ].map(item => (
                   <button

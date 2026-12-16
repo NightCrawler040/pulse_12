@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useTaskContext } from '../../context/TaskContext';
 import { useAuth } from '../../context/AuthContext';
 import type { ViewMode } from '../../types';
@@ -13,17 +13,35 @@ import {
   ShieldAlert,
   Activity,
   ChevronLeft,
-  Network
+  Network,
+  Sparkles
 } from 'lucide-react';
 import './Sidebar.css';
 
 export const Sidebar: React.FC = () => {
-  const { viewMode, setViewMode, users, findings, workspaces, activeWorkspaceId, setActiveWorkspaceId } = useTaskContext();
+  const { viewMode, setViewMode, users, findings, workspaces, activeWorkspaceId, setActiveWorkspaceId, globalSettings } = useTaskContext();
   const { currentUser, isAdmin } = useAuth();
   const [isCollapsed, setIsCollapsed] = React.useState(() => {
     const saved = localStorage.getItem('pulse_sidebar_collapsed');
     return saved === 'true';
   });
+
+  const isWinterActive = globalSettings?.winterMode !== undefined ? !!globalSettings.winterMode : true;
+
+  const winterCountdownText = useMemo(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const month = now.getMonth(); // 0 = Jan, 11 = Dec
+    if (month === 0 && now.getDate() <= 15) {
+      return `❄️ С Новым ${currentYear} годом!`;
+    }
+    const nextYear = currentYear + 1;
+    const nyDate = new Date(nextYear, 0, 1, 0, 0, 0);
+    const diffDays = Math.max(0, Math.ceil((nyDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+    if (diffDays === 0) return `🥂 С Новым ${nextYear} годом!`;
+    if (diffDays <= 45) return `🎄 До ${nextYear} года: ${diffDays} дн.`;
+    return `❄️ Winter Edition ${nextYear}`;
+  }, []);
 
   const handleToggleCollapse = () => {
     const newValue = !isCollapsed;
@@ -57,6 +75,7 @@ export const Sidebar: React.FC = () => {
     { mode: 'backlog', label: 'Бэклог и Архив', icon: <ListTodo size={18} /> },
     { mode: 'workload', label: 'Команда', icon: <Users size={18} />, badge: String(employeeUsersCount) },
     { mode: 'analytics', label: 'Аналитика', icon: <BarChart3 size={18} /> },
+    { mode: 'wrapped', label: 'Итоги периода', icon: <Sparkles size={18} style={{ color: '#fbbf24' }} />, badge: isWinterActive ? '🎄' : 'NEW' },
     { 
       mode: 'security', 
       label: 'Безопасность', 
@@ -72,7 +91,7 @@ export const Sidebar: React.FC = () => {
   const enabledModules = activeWorkspace?.enabledModules || ['kanban', 'security_center', 'integrations'];
 
   const filteredNavItems = navItems.filter(item => {
-    if (['board', 'backlog', 'workload', 'analytics'].includes(item.mode)) return enabledModules.includes('kanban');
+    if (['board', 'backlog', 'workload', 'analytics', 'wrapped'].includes(item.mode)) return enabledModules.includes('kanban');
     if (item.mode === 'security') return enabledModules.includes('security_center');
     return true;
   });
@@ -89,8 +108,31 @@ export const Sidebar: React.FC = () => {
 
       <div className="sidebar-brand">
         <Activity size={24} className="logo-icon" />
-        <span>Pulse</span>
+        <span>Pulse{isWinterActive && !isCollapsed ? ' 🎄' : ''}</span>
       </div>
+
+      {isWinterActive && !isCollapsed && currentUser && (
+        <div
+          onClick={() => setViewMode('wrapped')}
+          title="Открыть Итоги Года и Месяца (Pulse Wrapped)"
+          style={{
+            margin: '0 12px 12px 12px',
+            padding: '7px 10px',
+            borderRadius: '8px',
+            background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(251, 191, 36, 0.14))',
+            border: '1px solid rgba(251, 191, 36, 0.35)',
+            color: '#fde68a',
+            fontSize: '0.77rem',
+            fontWeight: 700,
+            textAlign: 'center',
+            cursor: 'pointer',
+            boxShadow: '0 4px 12px rgba(251, 191, 36, 0.08)',
+            transition: 'transform 0.15s ease'
+          }}
+        >
+          {winterCountdownText}
+        </div>
+      )}
 
       {currentUser && workspaces.length > 0 && activeWorkspaceId && (
         <div style={{ padding: '0 12px 16px 12px', display: isCollapsed ? 'none' : 'block' }}>

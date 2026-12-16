@@ -122,7 +122,7 @@ export interface NotificationItem {
   taskData?: any;
 }
 
-export type ViewMode = 'board' | 'backlog' | 'workload' | 'analytics' | 'security' | 'architecture' | 'profile' | 'admin' | 'help';
+export type ViewMode = 'board' | 'backlog' | 'workload' | 'analytics' | 'wrapped' | 'security' | 'architecture' | 'profile' | 'admin' | 'help';
 
 export interface ExternalFinding {
   id: string;

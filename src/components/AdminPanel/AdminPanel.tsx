@@ -373,7 +373,19 @@ export const AdminPanel: React.FC = () => {
         {activeTab === 'appearance' && (
           <div className="admin-section animate-fade-in">
             <h2>Персональные Темы Администратора</h2>
-            <p className="admin-subtitle" style={{ marginBottom: '24px' }}>Здесь вы выбираете тему, которая мгновенно применится у всех пользователей системы.</p>
+            <p className="admin-subtitle" style={{ marginBottom: '20px' }}>Здесь вы выбираете тему и праздничную атмосферу, которые мгновенно применятся у всех пользователей системы.</p>
+            <div style={{ marginBottom: '24px', padding: '18px 22px', borderRadius: '14px', background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(56, 189, 248, 0.12), rgba(251, 191, 36, 0.12))', border: '1px solid rgba(56, 189, 248, 0.35)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+              <div>
+                <div style={{ fontSize: '1.08rem', fontWeight: 800, color: 'hsl(var(--text-primary))', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span>🎄 Новогодний режим «Pulse Winter Edition 2027»</span>
+                  <span style={{ fontSize: '0.74rem', padding: '2px 9px', borderRadius: '999px', background: (globalSettings?.winterMode ?? true) ? 'rgba(16,185,129,0.2)' : 'rgba(100,116,139,0.2)', color: (globalSettings?.winterMode ?? true) ? '#10b981' : '#94a3b8' }}>{(globalSettings?.winterMode ?? true) ? 'ВКЛЮЧЕН' : 'ВЫКЛЮЧЕН'}</span>
+                </div>
+                <div style={{ fontSize: '0.84rem', color: 'hsl(var(--text-secondary))', marginTop: '4px' }}>Включает световую гирлянду в шапке, мягкий снегопад (с кнопкой паузы у сотрудников), таймер до Нового года и зимний салют при закрытии задач.</div>
+              </div>
+              <button type="button" className={(globalSettings?.winterMode ?? true) ? 'btn-secondary' : 'btn-primary'} onClick={() => updateGlobalSettings({ ...globalSettings, winterMode: !(globalSettings?.winterMode ?? true) })} style={{ fontWeight: 700 }}>
+                {(globalSettings?.winterMode ?? true) ? '❄️ Выключить новогодний режим' : '🎄 Включить новогодний режим'}
+              </button>
+            </div>
             
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
               
@@ -432,6 +444,7 @@ export const AdminPanel: React.FC = () => {
                 <h3 style={{ color: '#88c0d0' }}>Nord</h3>
                 <p style={{ opacity: 0.7, fontSize: '0.85rem' }}>Арктические пастельные тона</p>
               </div>
+              <div onClick={() => updateGlobalSettings({ ...globalSettings, theme: 'winter-aurora', winterMode: true })} style={{ padding: '24px', cursor: 'pointer', borderRadius: '12px', border: (globalSettings?.theme || 'light') === 'winter-aurora' ? '3px solid #38bdf8' : '1px solid #1e3a5f', background: 'linear-gradient(145deg, #071324, #0c2924)', color: '#f0f9ff', textAlign: 'center', boxShadow: '0 4px 22px rgba(56, 189, 248, 0.22)' }}><h3 style={{ color: '#fbbf24' }}>🎄 Winter Aurora 2027</h3><p style={{ opacity: 0.85, fontSize: '0.85rem' }}>Зимнее северное сияние, хвоя и золото</p></div>
               <div onClick={() => updateGlobalSettings({ ...globalSettings, theme: 'soc-matrix' })} style={{ padding: '24px', cursor: 'pointer', borderRadius: '12px', border: (globalSettings?.theme || 'light') === 'soc-matrix' ? '3px solid #10b981' : '1px solid #14532d', background: 'linear-gradient(145deg, #06120c, #0a1f15)', color: '#ecfdf5', textAlign: 'center', boxShadow: '0 4px 20px rgba(16, 185, 129, 0.15)' }}><h3 style={{ color: '#10b981' }}>🟢 SOC Cyber Matrix</h3><p style={{ opacity: 0.75, fontSize: '0.85rem' }}>Изумрудный терминал ИБ / SecOps</p></div>
               <div onClick={() => updateGlobalSettings({ ...globalSettings, theme: 'red-team' })} style={{ padding: '24px', cursor: 'pointer', borderRadius: '12px', border: (globalSettings?.theme || 'light') === 'red-team' ? '3px solid #f43f5e' : '1px solid #4c0519', background: 'linear-gradient(145deg, #14080c, #230d14)', color: '#fff1f2', textAlign: 'center', boxShadow: '0 4px 20px rgba(244, 63, 94, 0.15)' }}><h3 style={{ color: '#f43f5e' }}>🔴 Red Team Falcon</h3><p style={{ opacity: 0.75, fontSize: '0.85rem' }}>Рубиновый обсидиан (Threat Hunter)</p></div>
               <div onClick={() => updateGlobalSettings({ ...globalSettings, theme: 'cyberpunk' })} style={{ padding: '24px', cursor: 'pointer', borderRadius: '12px', border: (globalSettings?.theme || 'light') === 'cyberpunk' ? '3px solid #ec4899' : '1px solid #3b0764', background: 'linear-gradient(145deg, #110824, #1e0f3d)', color: '#fdf4ff', textAlign: 'center', boxShadow: '0 4px 20px rgba(236, 72, 153, 0.18)' }}><h3 style={{ color: '#f472b6' }}>🟣 Synthwave Cyber</h3><p style={{ opacity: 0.75, fontSize: '0.85rem' }}>Неоновый индиго & Киберпанк</p></div>

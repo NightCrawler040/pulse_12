@@ -3,10 +3,12 @@ import { TaskProvider, useTaskContext } from './context/TaskContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { TopBar } from './components/TopBar/TopBar';
+import { WinterOverlay } from './components/Winter/WinterOverlay';
 const KanbanBoard = React.lazy(() => import('./components/KanbanBoard/KanbanBoard').then(m => ({ default: m.KanbanBoard })));
 const Backlog = React.lazy(() => import('./components/Backlog/Backlog').then(m => ({ default: m.Backlog })));
 const TeamWorkload = React.lazy(() => import('./components/TeamWorkload/TeamWorkload').then(m => ({ default: m.TeamWorkload })));
 const Analytics = React.lazy(() => import('./components/Analytics/Analytics').then(m => ({ default: m.Analytics })));
+const PulseWrapped = React.lazy(() => import('./components/Wrapped/PulseWrapped').then(m => ({ default: m.PulseWrapped })));
 const Profile = React.lazy(() => import('./components/Profile/Profile').then(m => ({ default: m.Profile })));
 const AdminPanel = React.lazy(() => import('./components/AdminPanel/AdminPanel').then(m => ({ default: m.AdminPanel })));
 const SecurityCenter = React.lazy(() => import('./components/SecurityCenter/SecurityCenter').then(m => ({ default: m.SecurityCenter })));
@@ -27,6 +29,17 @@ const AppContent: React.FC = () => {
   const [modalStatus, setModalStatus] = useState<Status>('todo');
   const [modalSprintId, setModalSprintId] = useState<string | null | undefined>(undefined);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const [localSnowPaused, setLocalSnowPaused] = useState<boolean>(() => {
+    return localStorage.getItem('pulse_snow_paused') === 'true';
+  });
+
+  const handleToggleSnowPause = () => {
+    setLocalSnowPaused(prev => {
+      const next = !prev;
+      localStorage.setItem('pulse_snow_paused', String(next));
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (currentUser) {
@@ -51,6 +64,7 @@ const AppContent: React.FC = () => {
 
   return (
     <div className="app-main-wrapper">
+      <WinterOverlay localSnowPaused={localSnowPaused} />
       {isLoggedIn && <Sidebar />}
       
       <div className="app-content-wrapper">
@@ -58,6 +72,8 @@ const AppContent: React.FC = () => {
           <TopBar 
             onOpenNewTaskModal={() => handleOpenNewModal('todo')} 
             onOpenLoginModal={() => setIsLoginModalOpen(true)}
+            localSnowPaused={localSnowPaused}
+            onToggleSnowPause={handleToggleSnowPause}
           />
         )}
 
@@ -80,6 +96,9 @@ const AppContent: React.FC = () => {
                 )}
                 {viewMode === 'analytics' && (
                   <Analytics />
+                )}
+                {viewMode === 'wrapped' && (
+                  <PulseWrapped />
                 )}
                 {viewMode === 'profile' && (
                   <Profile />

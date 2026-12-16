@@ -63,8 +63,9 @@ const DEFAULT_DB_STATE = {
   bannedIps: [], kataHashes: [], processedEmails: [],
   ldap_settings: { ...defaultLdapSettings }, mailSettings: {},
   fortigateSettings: { ...defaultFortigateSettings }, imapSettings: {},
-  hrSettings: {}, notificationEvents: {}, globalSettings: {},
-  dkbArchitecture: null
+  hrSettings: {}, notificationEvents: {}, globalSettings: { winterMode: true },
+  dkbArchitecture: null,
+  periodHighlights: []
 };
 let localDbData = JSON.parse(JSON.stringify(DEFAULT_DB_STATE));
 
