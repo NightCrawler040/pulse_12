@@ -2,6 +2,7 @@ import React from 'react';
 import { Droppable } from '@hello-pangea/dnd';
 import type { Column, Task, User } from '../../types';
 import { TaskCard } from './TaskCard';
+import { SnowCap } from '../Winter/SnowCap';
 import { Plus } from 'lucide-react';
 import './KanbanBoard.css';
 
@@ -27,7 +28,8 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
   return (
     <div className="kanban-column">
       {/* Column Header */}
-      <div className="column-header" style={{ borderTopColor: column.color }}>
+      <div className="column-header" style={{ borderTopColor: column.color, position: 'relative', overflow: 'visible' }}>
+        <SnowCap />
         <div className="column-title-row">
           <div className="column-dot" style={{ backgroundColor: column.color }} />
           <h3 className="column-title">{column.title}</h3>

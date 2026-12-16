@@ -2,6 +2,8 @@ import React from 'react';
 import { Draggable } from '@hello-pangea/dnd';
 import type { Task, User } from '../../types';
 import { Clock, CheckSquare, MessageSquare, Paperclip, AlertCircle } from 'lucide-react';
+import { useTaskContext } from '../../context/TaskContext';
+import { SantaHat } from '../Winter/SantaHat';
 import './KanbanBoard.css';
 
 interface TaskCardProps {
@@ -13,7 +15,10 @@ interface TaskCardProps {
 }
 
 export const TaskCard: React.FC<TaskCardProps> = ({ task, index, users, groups, onCardClick }) => {
+  const { onlineUserIds, globalSettings } = useTaskContext();
+  const isWinterActive = globalSettings?.winterMode !== undefined ? !!globalSettings.winterMode : true;
   const assignee = users.find(u => u.id === task.assigneeId);
+  const isAssigneeOnline = !!(assignee && onlineUserIds.includes(assignee.id));
   const groupAssignee = groups?.find(g => g.id === task.assigneeGroupId);
 
   const completedSubtasks = (task.subtasks || []).filter(s => s.completed).length;
@@ -259,7 +264,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, index, users, groups, 
           <div className="card-footer">
             <div className="assignee-info">
               {assignee ? (
-                <div className="avatar-small-wrapper" title={`Исполнитель: ${assignee.name || assignee.login || assignee.id} (${assignee.role || 'Пользователь'})`}>
+                <div
+                  className={`avatar-small-wrapper ${isWinterActive && isAssigneeOnline ? 'winter-avatar-online' : ''}`}
+                  title={`Исполнитель: ${assignee.name || assignee.login || assignee.id} (${assignee.role || 'Пользователь'})${isAssigneeOnline ? ' • Online ❄️' : ''}`}
+                >
+                  {isWinterActive && isAssigneeOnline && <SantaHat size={15} style={{ top: -8, right: -4 }} />}
                   {assignee.avatar ? (
                     <img src={assignee.avatar} alt="" className="user-avatar-img" />
                   ) : (

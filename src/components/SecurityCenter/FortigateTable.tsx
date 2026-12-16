@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { apiService } from '../../services/api';
 import { Plus, Trash2, ShieldCheck, ShieldAlert, Search, Lock, RefreshCw } from 'lucide-react';
+import confetti from 'canvas-confetti';
 import { useTaskContext } from '../../context/TaskContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -14,7 +15,9 @@ interface WhitelistEntry {
 }
 
 export const FortigateTable: React.FC = () => {
-  const { activeWorkspaceId } = useTaskContext();
+  const { activeWorkspaceId, globalSettings } = useTaskContext();
+  const isWinterActive = globalSettings?.winterMode !== undefined ? !!globalSettings.winterMode : true;
+  const [freshFrozenIp, setFreshFrozenIp] = useState<string | null>(null);
   const { isManagerOrAdmin } = useAuth();
 
   const [subTab, setSubTab] = useState<'banned' | 'whitelist'>('banned');
@@ -171,9 +174,19 @@ export const FortigateTable: React.FC = () => {
           const filtered = prev.filter(b => b.ip !== res.banRecord.ip);
           return [res.banRecord, ...filtered];
         });
+        if (isWinterActive) {
+          setFreshFrozenIp(res.banRecord.ip);
+          setTimeout(() => setFreshFrozenIp(null), 3500);
+          confetti({
+            particleCount: 70,
+            spread: 75,
+            origin: { y: 0.6 },
+            colors: ['#38BDF8', '#7DD3FC', '#E0F2FE', '#FFFFFF']
+          });
+        }
         setIsAddModalOpen(false);
         setNewIndicatorIp('');
-        showNotice(res.message || `IP ${payload.ip} заблокирован`, 'success');
+        showNotice(isWinterActive ? `🧊 IP ${payload.ip} мгновенно заморожен в FortiGate!` : (res.message || `IP ${payload.ip} заблокирован`), 'success');
       } else {
         showNotice(res.error || 'Ошибка блокировки', 'error');
       }
@@ -456,12 +469,62 @@ export const FortigateTable: React.FC = () => {
                   </thead>
                   <tbody>
                     {paginatedIps.map((b: any, i: number) => (
-                      <tr key={b.ip}>
+                      <tr
+                        key={b.ip}
+                        style={
+                          isWinterActive && freshFrozenIp === b.ip
+                            ? { background: 'linear-gradient(90deg, rgba(56, 189, 248, 0.25), rgba(14, 165, 233, 0.08))', transition: 'background 0.5s ease' }
+                            : isWinterActive
+                            ? { background: 'linear-gradient(90deg, rgba(56, 189, 248, 0.04), transparent)' }
+                            : undefined
+                        }
+                      >
                         <td style={{ color: 'hsl(var(--text-muted))' }}>{(currentPage - 1) * itemsPerPage + i + 1}</td>
                         <td>
-                          <span style={{ fontFamily: 'monospace', fontWeight: 700, padding: '4px 10px', borderRadius: '6px', background: 'rgba(239, 68, 68, 0.14)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
-                            {b.ip}
-                          </span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span
+                              style={
+                                isWinterActive
+                                  ? {
+                                      fontFamily: 'monospace',
+                                      fontWeight: 700,
+                                      padding: '4px 10px',
+                                      borderRadius: '6px',
+                                      background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(14, 165, 233, 0.1))',
+                                      color: '#7dd3fc',
+                                      border: '1px solid rgba(125, 211, 252, 0.45)',
+                                      boxShadow: '0 0 10px rgba(56, 189, 248, 0.18)'
+                                    }
+                                  : {
+                                      fontFamily: 'monospace',
+                                      fontWeight: 700,
+                                      padding: '4px 10px',
+                                      borderRadius: '6px',
+                                      background: 'rgba(239, 68, 68, 0.14)',
+                                      color: '#f87171',
+                                      border: '1px solid rgba(239, 68, 68, 0.3)'
+                                    }
+                              }
+                            >
+                              {b.ip}
+                            </span>
+                            {isWinterActive && (
+                              <span
+                                title="Узел заморожен на периметре FortiGate NGFW"
+                                style={{
+                                  fontSize: '0.7rem',
+                                  fontWeight: 800,
+                                  padding: '2px 7px',
+                                  borderRadius: '999px',
+                                  background: 'rgba(56, 189, 248, 0.15)',
+                                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                                  color: '#bae6fd'
+                                }}
+                              >
+                                🧊 Заморожен
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td style={{ fontWeight: 600 }}>{b.fortigateGroup || b.group || 'Malicious IP.s KZ-CERT Pulse_1'}</td>
                         <td>{new Date(b.validFrom || b.bannedAt).toLocaleString('ru-RU')}</td>

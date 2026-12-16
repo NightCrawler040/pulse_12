@@ -1,8 +1,11 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useTaskContext } from '../../context/TaskContext';
 import { useAuth } from '../../context/AuthContext';
-import { Search, Plus, X, Key, Bell, ShieldAlert, FileText, Command, ArrowRight, Sparkles, Snowflake } from 'lucide-react';
+import { apiService, getSocket } from '../../services/api';
+import { Search, Plus, X, Key, Bell, ShieldAlert, FileText, Command, ArrowRight, Sparkles, Snowflake, Gift, Volume2, VolumeX } from 'lucide-react';
 import { NotificationPopover } from '../Notifications/NotificationPopover';
+import { SantaHat } from '../Winter/SantaHat';
+import { CyberGiftModal } from '../Winter/CyberGiftModal';
 import './TopBar.css';
 
 interface TopBarProps {
@@ -10,9 +13,27 @@ interface TopBarProps {
   onOpenLoginModal: () => void;
   localSnowPaused?: boolean;
   onToggleSnowPause?: () => void;
+  localSoundMuted?: boolean;
+  onToggleSoundMute?: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginModal, localSnowPaused = false, onToggleSnowPause }) => {
+const FESTIVE_MOODS = [
+  { emoji: '🍊', text: 'Ем мандарины' },
+  { emoji: '🛡️', text: 'Держу периметр' },
+  { emoji: '☕', text: 'Какао и фиксы' },
+  { emoji: '🎄', text: 'Жду 31 декабря' },
+  { emoji: '🔥', text: 'Закрываю хвосты года' },
+  { emoji: '🥂', text: 'В предвкушении 2027' }
+];
+
+export const TopBar: React.FC<TopBarProps> = ({
+  onOpenNewTaskModal,
+  onOpenLoginModal,
+  localSnowPaused = false,
+  onToggleSnowPause,
+  localSoundMuted = false,
+  onToggleSoundMute
+}) => {
   const { 
     viewMode, 
     setViewMode,
@@ -29,10 +50,9 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
     notifications,
     globalSettings
   } = useTaskContext();
-
-  const isWinterActive = globalSettings?.winterMode !== undefined ? !!globalSettings.winterMode : true;
   
   const { currentUser, isAdmin } = useAuth();
+  const isWinterActive = globalSettings?.winterMode !== undefined ? !!globalSettings.winterMode : true;
 
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const notifBtnRef = useRef<HTMLButtonElement>(null);
@@ -40,10 +60,49 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
   const [isAvatarDropdownOpen, setIsAvatarDropdownOpen] = useState(false);
   const avatarDropdownRef = useRef<HTMLDivElement>(null);
 
+  // Festive Gift & Mood Popover states
+  const [isGiftOpen, setIsGiftOpen] = useState(false);
+  const [isMoodOpen, setIsMoodOpen] = useState(false);
+  const moodDropdownRef = useRef<HTMLDivElement>(null);
+  const [winterMoods, setWinterMoods] = useState<Record<string, { emoji: string; text: string }>>({});
+
   // Command Palette (Ctrl + K) state
   const [isCmdOpen, setIsCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const cmdInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    apiService
+      .get('/api/settings/winter-social')
+      .then((res: any) => {
+        if (res?.success && res.winterMoods) {
+          setWinterMoods(res.winterMoods);
+        }
+      })
+      .catch(() => {});
+
+    const socket = getSocket();
+    const onMoodsUpdated = (moods: any) => {
+      if (moods && typeof moods === 'object') {
+        setWinterMoods(moods);
+      }
+    };
+    socket.on('winter_moods_updated', onMoodsUpdated);
+    return () => {
+      socket.off('winter_moods_updated', onMoodsUpdated);
+    };
+  }, [currentUser]);
+
+  const handleSelectMood = async (mood: { emoji: string; text: string } | null) => {
+    setIsMoodOpen(false);
+    try {
+      const res: any = await apiService.post('/api/settings/winter-mood', mood ? mood : { clear: true });
+      if (res?.success && res.winterMoods) {
+        setWinterMoods(res.winterMoods);
+      }
+    } catch {}
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -71,12 +130,15 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
       if (avatarDropdownRef.current && !avatarDropdownRef.current.contains(event.target as Node)) {
         setIsAvatarDropdownOpen(false);
       }
+      if (moodDropdownRef.current && !moodDropdownRef.current.contains(event.target as Node)) {
+        setIsMoodOpen(false);
+      }
     };
-    if (isAvatarDropdownOpen) {
+    if (isAvatarDropdownOpen || isMoodOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isAvatarDropdownOpen]);
+  }, [isAvatarDropdownOpen, isMoodOpen]);
 
   const unreadCount = notifications.filter(n => {
     if (n.read || !currentUser) return false;
@@ -131,6 +193,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
     return { matchedTasks, matchedHr, matchedFindings };
   }, [cmdQuery, tasks, hrOrders, findings]);
 
+  const myMood = currentUser ? winterMoods[currentUser.id] : undefined;
+
   return (
     <div className="topbar-container">
       <div className="topbar-main">
@@ -157,20 +221,41 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
               <div className="avatar-row" ref={avatarDropdownRef} style={{ position: 'relative' }}>
                 {visibleUsers.map((user) => {
                   const isSelected = filters.assigneeId === user.id;
+                  const isUserOnline = onlineUserIds.includes(user.id);
+                  const uMood = winterMoods[user.id];
+                  const tooltipParts = [user.name];
+                  if (isWinterActive && uMood) tooltipParts.push(`${uMood.emoji} ${uMood.text}`);
+                  if (isUserOnline) tooltipParts.push('Online ❄️');
                   return (
                     <div 
                       key={user.id} 
-                      className={`avatar-wrapper ${isSelected ? 'selected' : ''}`}
+                      className={`avatar-wrapper ${isSelected ? 'selected' : ''} ${isWinterActive && isUserOnline ? 'winter-avatar-online' : ''}`}
                       onClick={() => handleAvatarClick(user.id)}
-                      title={user.name}
-                      style={{ zIndex: isSelected ? 5 : 1 }}
+                      title={tooltipParts.join(' • ')}
+                      style={{ position: 'relative', overflow: 'visible', zIndex: isSelected ? 5 : (isUserOnline ? 3 : 1) }}
                     >
+                      {isWinterActive && isUserOnline && <SantaHat size={18} />}
                       {user.avatar ? (
                         <img src={user.avatar} alt="" className="user-avatar-img" />
                       ) : (
                         <div className="user-avatar-img fallback-avatar">
                           {((user.name || '?')[0]).toUpperCase()}
                         </div>
+                      )}
+                      {isWinterActive && uMood && (
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: -4,
+                            right: -3,
+                            fontSize: '0.68rem',
+                            lineHeight: 1,
+                            filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.6))',
+                            pointerEvents: 'none'
+                          }}
+                        >
+                          {uMood.emoji}
+                        </span>
                       )}
                     </div>
                   );
@@ -208,45 +293,55 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
                     flexDirection: 'column', 
                     gap: '4px', 
                     zIndex: 100, 
-                    minWidth: '220px', 
+                    minWidth: '240px', 
                     maxHeight: '350px', 
                     overflowY: 'auto',
                     borderRadius: '8px'
                   }}>
-                    {sortedUsers.map(user => (
-                      <div 
-                        key={user.id}
-                        onClick={() => {
-                          handleAvatarClick(user.id);
-                          setIsAvatarDropdownOpen(false);
-                        }}
-                        style={{ 
-                          display: 'flex', 
-                          alignItems: 'center', 
-                          gap: '10px', 
-                          padding: '6px 8px', 
-                          borderRadius: '6px', 
-                          cursor: 'pointer', 
-                          backgroundColor: filters.assigneeId === user.id ? 'hsla(var(--primary), 0.15)' : 'transparent',
-                          transition: 'background-color 0.2s'
-                        }}
-                      >
-                        {user.avatar ? (
-                          <img src={user.avatar} alt="" style={{ width: 24, height: 24, borderRadius: '50%', objectFit: 'cover' }} />
-                        ) : (
-                          <div style={{ width: 24, height: 24, borderRadius: '50%', backgroundColor: '#e2e8f0', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', fontWeight: 'bold' }}>
-                            {((user.name || '?')[0]).toUpperCase()}
+                    {sortedUsers.map(user => {
+                      const uMood = winterMoods[user.id];
+                      return (
+                        <div 
+                          key={user.id}
+                          onClick={() => {
+                            handleAvatarClick(user.id);
+                            setIsAvatarDropdownOpen(false);
+                          }}
+                          style={{ 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            gap: '10px', 
+                            padding: '6px 8px', 
+                            borderRadius: '6px', 
+                            cursor: 'pointer', 
+                            backgroundColor: filters.assigneeId === user.id ? 'hsla(var(--primary), 0.15)' : 'transparent',
+                            transition: 'background-color 0.2s'
+                          }}
+                        >
+                          {user.avatar ? (
+                            <img src={user.avatar} alt="" style={{ width: 24, height: 24, borderRadius: '50%', objectFit: 'cover' }} />
+                          ) : (
+                            <div style={{ width: 24, height: 24, borderRadius: '50%', backgroundColor: '#e2e8f0', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', fontWeight: 'bold' }}>
+                              {((user.name || '?')[0]).toUpperCase()}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                            <span style={{ 
+                              fontSize: '0.84rem', 
+                              color: filters.assigneeId === user.id ? 'hsl(var(--primary))' : 'hsl(var(--text-main))',
+                              fontWeight: filters.assigneeId === user.id ? 600 : 400
+                            }}>
+                              {user.name}
+                            </span>
+                            {isWinterActive && uMood && (
+                              <span style={{ fontSize: '0.72rem', color: '#fbbf24' }}>
+                                {uMood.emoji} {uMood.text}
+                              </span>
+                            )}
                           </div>
-                        )}
-                        <span style={{ 
-                          fontSize: '0.85rem', 
-                          color: filters.assigneeId === user.id ? 'hsl(var(--primary))' : 'hsl(var(--text-main))',
-                          fontWeight: filters.assigneeId === user.id ? 600 : 400
-                        }}>
-                          {user.name}
-                        </span>
-                      </div>
-                    ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -275,7 +370,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
           )}
         </div>
 
-        {/* Right Side: Live SecOps Status Pills & Global Actions */}
+        {/* Right Side: Festive Widgets, Live SecOps Status Pills & Global Actions */}
         <div className="topbar-right">
           {currentUser && (
             <button
@@ -301,8 +396,124 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
             </button>
           )}
 
+          {/* Festive Mood Picker */}
+          {currentUser && isWinterActive && (
+            <div ref={moodDropdownRef} style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setIsMoodOpen(prev => !prev)}
+                title={myMood ? `Ваш новогодний статус: ${myMood.emoji} ${myMood.text}` : 'Выбрать новогодний статус настроения'}
+                style={{
+                  padding: '5px 9px',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  background: myMood ? 'rgba(251, 146, 60, 0.16)' : 'rgba(255,255,255,0.04)',
+                  borderColor: myMood ? 'rgba(251, 146, 60, 0.45)' : 'rgba(255,255,255,0.1)',
+                  color: myMood ? '#fdba74' : 'hsl(var(--text-secondary))',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px'
+                }}
+              >
+                <span>{myMood ? myMood.emoji : '🍊'}</span>
+                <span style={{ maxWidth: '105px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {myMood ? myMood.text : 'Вайб'}
+                </span>
+              </button>
+
+              {isMoodOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 8px)',
+                    right: 0,
+                    minWidth: '215px',
+                    padding: '8px',
+                    borderRadius: '12px',
+                    background: '#0b192c',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                    boxShadow: '0 16px 40px rgba(0,0,0,0.65)',
+                    zIndex: 200,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px'
+                  }}
+                >
+                  <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#94a3b8', padding: '4px 8px', textTransform: 'uppercase' }}>
+                    Новогодний статус:
+                  </div>
+                  {FESTIVE_MOODS.map(m => (
+                    <button
+                      key={m.text}
+                      type="button"
+                      onClick={() => handleSelectMood(m)}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: myMood?.text === m.text ? 'rgba(251, 191, 36, 0.2)' : 'transparent',
+                        color: '#f8fafc',
+                        fontSize: '0.82rem',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px'
+                      }}
+                    >
+                      <span>{m.emoji}</span>
+                      <span>{m.text}</span>
+                    </button>
+                  ))}
+                  {myMood && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectMood(null)}
+                      style={{
+                        marginTop: '4px',
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        background: 'rgba(255,255,255,0.04)',
+                        color: '#94a3b8',
+                        fontSize: '0.76rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Убрать статус
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Daily Cyber Gift Fortune 2027 */}
+          {currentUser && isWinterActive && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setIsGiftOpen(true)}
+              title="Распаковать новогоднее кибер-предсказание на 2027 год 🎁"
+              style={{
+                padding: '5px 8px',
+                fontSize: '0.76rem',
+                background: 'rgba(244, 63, 94, 0.15)',
+                borderColor: 'rgba(244, 63, 94, 0.4)',
+                color: '#fda4af',
+                display: 'flex',
+                alignItems: 'center'
+              }}
+            >
+              <Gift size={14} />
+            </button>
+          )}
+
+          {/* Local Snowfall Pause & Garland Bell Sound Mute */}
           {currentUser && isWinterActive && onToggleSnowPause && (
             <button
+              type="button"
               className="btn-secondary"
               onClick={onToggleSnowPause}
               title={localSnowPaused ? 'Включить новогодний снегопад' : 'Приостановить снегопад на этом устройстве'}
@@ -314,13 +525,34 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
                 color: localSnowPaused ? 'hsl(var(--text-secondary))' : '#38bdf8',
                 opacity: localSnowPaused ? 0.6 : 1,
                 display: 'flex',
-                alignItems: 'center',
-                gap: '4px'
+                alignItems: 'center'
               }}
             >
               <Snowflake size={14} />
             </button>
           )}
+
+          {currentUser && isWinterActive && onToggleSoundMute && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onToggleSoundMute}
+              title={localSoundMuted ? 'Включить перезвон колокольчиков гирлянды' : 'Выключить звук лампочек гирлянды'}
+              style={{
+                padding: '5px 8px',
+                fontSize: '0.76rem',
+                background: localSoundMuted ? 'rgba(255,255,255,0.04)' : 'rgba(251, 191, 36, 0.14)',
+                borderColor: localSoundMuted ? 'rgba(255,255,255,0.1)' : 'rgba(251, 191, 36, 0.35)',
+                color: localSoundMuted ? 'hsl(var(--text-secondary))' : '#fbbf24',
+                opacity: localSoundMuted ? 0.6 : 1,
+                display: 'flex',
+                alignItems: 'center'
+              }}
+            >
+              {localSoundMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+            </button>
+          )}
+
           {currentUser && activeCritFindingsCount > 0 && (
             <button
               className="btn-secondary"
@@ -389,11 +621,17 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
           >
             {currentUser ? (
               <>
-                {currentUser.avatar ? (
-                  <img src={currentUser.avatar} alt={currentUser.name} className="profile-img" />
-                ) : (
-                  <div className="profile-img fallback-avatar">{currentUser.name[0]}</div>
-                )}
+                <div
+                  className={isWinterActive ? 'winter-avatar-online' : ''}
+                  style={{ position: 'relative', width: 24, height: 24, borderRadius: '50%', flexShrink: 0 }}
+                >
+                  {isWinterActive && <SantaHat size={15} style={{ top: -8, right: -5 }} />}
+                  {currentUser.avatar ? (
+                    <img src={currentUser.avatar} alt={currentUser.name} className="profile-img" />
+                  ) : (
+                    <div className="profile-img fallback-avatar">{currentUser.name[0]}</div>
+                  )}
+                </div>
                 <span>{currentUser.name.split(' ').map((p, i) => i === 0 ? p : p[0].toUpperCase() + '.').join(' ')}</span>
               </>
             ) : (
@@ -412,6 +650,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
           )}
         </div>
       </div>
+
+      <CyberGiftModal isOpen={isGiftOpen} onClose={() => setIsGiftOpen(false)} />
 
       {/* Command Palette Modal (Ctrl + K) */}
       {isCmdOpen && (
@@ -463,7 +703,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
             </div>
 
             <div style={{ maxHeight: '420px', overflowY: 'auto', padding: '12px' }}>
-              {/* Quick Navigation */}
               <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'hsl(var(--text-secondary))', textTransform: 'uppercase', padding: '4px 8px' }}>
                 Быстрая навигация по модулям
               </div>
@@ -503,7 +742,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
                 ))}
               </div>
 
-              {/* Tasks Results */}
               {cmdResults.matchedTasks.length > 0 && (
                 <div style={{ marginBottom: '12px' }}>
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'hsl(var(--text-secondary))', textTransform: 'uppercase', padding: '4px 8px' }}>
@@ -538,7 +776,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
                 </div>
               )}
 
-              {/* HR JML Results */}
               {cmdResults.matchedHr.length > 0 && (
                 <div style={{ marginBottom: '12px' }}>
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#f59e0b', textTransform: 'uppercase', padding: '4px 8px' }}>
@@ -572,7 +809,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenNewTaskModal, onOpenLoginM
                 </div>
               )}
 
-              {/* Findings Results */}
               {cmdResults.matchedFindings.length > 0 && (
                 <div>
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#ef4444', textTransform: 'uppercase', padding: '4px 8px' }}>

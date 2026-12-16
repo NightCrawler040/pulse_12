@@ -1,4 +1,5 @@
 import { saveCollection } from '../db.js';
+import { getIo } from '../store.js';
 import express from 'express';
 import { testMailConnection, rebuildTransporter } from '../services/mailService.js';
 import { getSystemLogs, clearSystemLogs } from '../services/logService.js';
@@ -366,6 +367,135 @@ export default function createSettingsRouter(requireAuth, requireAdmin) {
     req.dbData.periodHighlights = (req.dbData.periodHighlights || []).filter(h => h.id !== id);
     await saveCollection('periodHighlights', req.dbData.periodHighlights);
     res.json({ success: true, periodHighlights: req.dbData.periodHighlights });
+  });
+
+  // --- WINTER EDITION SOCIAL: MOODS, SECRET SANTA POSTCARDS & GLOBAL FIREWORKS ---
+  router.get('/winter-social', requireAuth, async (req, res) => {
+    const winterMoods = req.dbData.winterMoods && typeof req.dbData.winterMoods === 'object' ? req.dbData.winterMoods : {};
+    const allCards = Array.isArray(req.dbData.winterCards) ? req.dbData.winterCards : [];
+    const myCards = allCards
+      .filter(c => c.toUserId === req.currentUser?.id)
+      .map(c => ({
+        id: c.id,
+        toUserId: c.toUserId,
+        fromName: c.isSecretSanta ? '🎅 Тайный Санта ДКБ' : (c.fromName || 'Коллега'),
+        isSecretSanta: !!c.isSecretSanta,
+        sticker: c.sticker || '🎄',
+        message: c.message || '',
+        createdAt: c.createdAt
+      }));
+    res.json({ success: true, winterMoods, myCards });
+  });
+
+  router.post('/winter-mood', requireAuth, async (req, res) => {
+    try {
+      const { emoji, text, clear } = req.body || {};
+      if (!req.dbData.winterMoods || typeof req.dbData.winterMoods !== 'object') {
+        req.dbData.winterMoods = {};
+      }
+      const uid = req.currentUser.id;
+      if (clear || (!emoji && !text)) {
+        delete req.dbData.winterMoods[uid];
+      } else {
+        req.dbData.winterMoods[uid] = {
+          emoji: String(emoji || '🎄').slice(0, 8),
+          text: String(text || '').trim().slice(0, 48),
+          updatedAt: new Date().toISOString()
+        };
+      }
+      await saveCollection('winterMoods', req.dbData.winterMoods);
+      const io = getIo();
+      if (io) io.emit('winter_moods_updated', req.dbData.winterMoods);
+      res.json({ success: true, winterMoods: req.dbData.winterMoods });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  router.post('/winter-card', requireAuth, async (req, res) => {
+    try {
+      const { toUserId, sticker, message, isSecretSanta } = req.body || {};
+      if (!toUserId) {
+        return res.status(400).json({ error: 'Выберите получателя открытки' });
+      }
+      const cleanMsg = String(message || '').trim().slice(0, 400);
+      if (!cleanMsg) {
+        return res.status(400).json({ error: 'Напишите пару тёплых слов для коллеги' });
+      }
+      if (!Array.isArray(req.dbData.winterCards)) req.dbData.winterCards = [];
+      const secret = !!isSecretSanta;
+      const senderDisplay = secret ? '🎅 Тайный Санта ДКБ' : (req.currentUser?.name || 'Коллега');
+      const cardRecord = {
+        id: `wcard-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        toUserId: String(toUserId),
+        fromUserId: req.currentUser?.id,
+        fromName: senderDisplay,
+        isSecretSanta: secret,
+        sticker: String(sticker || '🎁').slice(0, 10),
+        message: cleanMsg,
+        createdAt: new Date().toISOString()
+      };
+      req.dbData.winterCards.unshift(cardRecord);
+      if (req.dbData.winterCards.length > 500) {
+        req.dbData.winterCards = req.dbData.winterCards.slice(0, 500);
+      }
+      await saveCollection('winterCards', req.dbData.winterCards);
+
+      // Push notification for recipient
+      const notif = {
+        id: `notif-wcard-${Date.now()}`,
+        userId: String(toUserId),
+        title: `${cardRecord.sticker} Новогодняя открытка от: ${senderDisplay}`,
+        message: cleanMsg,
+        createdAt: new Date().toISOString(),
+        read: false,
+        type: 'general'
+      };
+      if (!Array.isArray(req.dbData.notifications)) req.dbData.notifications = [];
+      req.dbData.notifications.unshift(notif);
+      await saveCollection('notifications', req.dbData.notifications);
+
+      const publicCard = {
+        id: cardRecord.id,
+        toUserId: cardRecord.toUserId,
+        fromName: senderDisplay,
+        isSecretSanta: secret,
+        sticker: cardRecord.sticker,
+        message: cardRecord.message,
+        createdAt: cardRecord.createdAt
+      };
+      const io = getIo();
+      if (io) {
+        io.emit('notification-received', notif);
+        io.emit('winter_card_received', publicCard);
+      }
+      res.json({ success: true, card: publicCard });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  router.post('/winter-fireworks', requireAdmin, async (req, res) => {
+    try {
+      const { message } = req.body || {};
+      const cleanMessage = String(
+        message || 'Коллеги ДКБ, спасибо за мощный год и надёжную защиту периметра! С наступающим Новым 2027 годом! 🎄🥂'
+      ).trim().slice(0, 320);
+
+      const payload = {
+        id: `fw-${Date.now()}`,
+        message: cleanMessage,
+        senderName: req.currentUser?.name || 'Руководство ДКБ',
+        launchedAt: new Date().toISOString()
+      };
+      const io = getIo();
+      if (io) {
+        io.emit('winter_global_fireworks', payload);
+      }
+      res.json({ success: true, payload });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
   });
 
   router.get('/mail', requireAdmin, async (req, res) => {

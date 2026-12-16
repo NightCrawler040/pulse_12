@@ -32,11 +32,22 @@ const AppContent: React.FC = () => {
   const [localSnowPaused, setLocalSnowPaused] = useState<boolean>(() => {
     return localStorage.getItem('pulse_snow_paused') === 'true';
   });
+  const [localSoundMuted, setLocalSoundMuted] = useState<boolean>(() => {
+    return localStorage.getItem('pulse_garland_muted') === 'true';
+  });
 
   const handleToggleSnowPause = () => {
     setLocalSnowPaused(prev => {
       const next = !prev;
       localStorage.setItem('pulse_snow_paused', String(next));
+      return next;
+    });
+  };
+
+  const handleToggleSoundMute = () => {
+    setLocalSoundMuted(prev => {
+      const next = !prev;
+      localStorage.setItem('pulse_garland_muted', String(next));
       return next;
     });
   };
@@ -64,7 +75,7 @@ const AppContent: React.FC = () => {
 
   return (
     <div className="app-main-wrapper">
-      <WinterOverlay localSnowPaused={localSnowPaused} />
+      <WinterOverlay localSnowPaused={localSnowPaused} localSoundMuted={localSoundMuted} />
       {isLoggedIn && <Sidebar />}
       
       <div className="app-content-wrapper">
@@ -74,6 +85,8 @@ const AppContent: React.FC = () => {
             onOpenLoginModal={() => setIsLoginModalOpen(true)}
             localSnowPaused={localSnowPaused}
             onToggleSnowPause={handleToggleSnowPause}
+            localSoundMuted={localSoundMuted}
+            onToggleSoundMute={handleToggleSoundMute}
           />
         )}
 

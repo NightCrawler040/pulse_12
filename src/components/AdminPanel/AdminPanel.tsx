@@ -9,6 +9,7 @@ import { FortigateSettingsTab } from './FortigateSettingsTab';
 import HrOrdersSettingsTab from './HrOrdersSettingsTab';
 import { WorkspacesTab } from './WorkspacesTab';
 import { SystemLogsTab } from './SystemLogsTab';
+import { GlobalFireworksLauncherCard } from '../Winter/GlobalFireworksLauncherCard';
 import './AdminPanel.css';
 
 export const AdminPanel: React.FC = () => {
@@ -387,6 +388,7 @@ export const AdminPanel: React.FC = () => {
               </button>
             </div>
             
+            <GlobalFireworksLauncherCard />
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
               
               <div 

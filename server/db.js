@@ -65,7 +65,9 @@ const DEFAULT_DB_STATE = {
   fortigateSettings: { ...defaultFortigateSettings }, imapSettings: {},
   hrSettings: {}, notificationEvents: {}, globalSettings: { winterMode: true },
   dkbArchitecture: null,
-  periodHighlights: []
+  periodHighlights: [],
+  winterMoods: {},
+  winterCards: []
 };
 let localDbData = JSON.parse(JSON.stringify(DEFAULT_DB_STATE));
 

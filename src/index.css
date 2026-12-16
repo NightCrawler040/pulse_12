@@ -668,3 +668,24 @@ select option {
   margin-top: 2px;
   animation: garland-twinkle 2.6s ease-in-out infinite;
 }
+
+@keyframes winter-frost-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px #38bdf8, 0 0 11px rgba(56, 189, 248, 0.72), 0 0 18px rgba(224, 242, 254, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 2px #7dd3fc, 0 0 16px rgba(56, 189, 248, 0.92), 0 0 24px rgba(251, 191, 36, 0.25);
+  }
+}
+
+.winter-avatar-online {
+  border-color: #7dd3fc !important;
+  animation: winter-frost-pulse 2.8s ease-in-out infinite;
+}
+
+.avatar-wrapper:hover .winter-santa-hat,
+.avatar-small-wrapper:hover .winter-santa-hat,
+.emp-avatar-wrap:hover .winter-santa-hat {
+  transform: rotate(22deg) translateY(-1px) scale(1.06) !important;
+  transition: transform 0.2s ease;
+}
